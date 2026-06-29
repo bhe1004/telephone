@@ -4,6 +4,8 @@ import time
 
 import numpy as np
 
+from teleop_algo.recorder import DemoRecorder
+
 
 TARGET_PATH_MAX_POINTS = 10
 
@@ -19,6 +21,7 @@ class TeleopPoseController:
         control_rate: float,
         viewer_speed: float,
         overlay=None,
+        record_path=None,
     ):
         self.scene = scene
         self.kinematics = kinematics
@@ -28,11 +31,21 @@ class TeleopPoseController:
         self.overlay = overlay
 
         self.arm_idx = self.scene.ids.arm_qpos_idx
+        self.dof_idx = self.scene.ids.arm_dof_idx
         self.control_rate = float(control_rate)
         self.viewer_speed = float(viewer_speed)
         self.dt = 1.0 / self.control_rate
         self.sim_dt = self.scene.model.opt.timestep
         self.sim_substeps = max(1, int(round(self.dt / self.sim_dt)))
+        self._was_engaged = False
+
+        self.record_path = record_path
+        self.recorder = None
+        if record_path is not None:
+            self.recorder = DemoRecorder(
+                dt=self.sim_substeps * self.sim_dt,
+                n_joints=self.scene.ids.n_arm,
+            )
         self.q_ref = self.scene.data.qpos[self.arm_idx].copy()
         self._ee_path: list[np.ndarray] = []
         self._ee_trace: list[np.ndarray] = []
@@ -71,7 +84,32 @@ class TeleopPoseController:
                 self._ee_path = self._ee_path[-TARGET_PATH_MAX_POINTS:]
 
         self._simulate(viewer)
+        self._record_step()
         self._log_status()
+
+    def _record_step(self) -> None:
+        if self.recorder is None or not self.recorder.recording:
+            return
+        # An engage / release of the phone clutch becomes a demo event so the
+        # episode marks when the operator was actively driving the robot.
+        engaged = bool(self.teleop_state.status().get("engaged"))
+        if engaged != self._was_engaged:
+            self.recorder.mark_event("engage" if engaged else "release")
+            self._was_engaged = engaged
+        self.recorder.record_step(
+            q=self.scene.data.qpos[self.arm_idx],
+            qd=self.scene.data.qvel[self.dof_idx],
+            u=self.q_ref,
+        )
+
+    def save_recording(self) -> None:
+        if self.recorder is None:
+            return
+        if len(self.recorder) == 0:
+            print("No teleop steps recorded (calibrate first); nothing saved.")
+            return
+        path = self.recorder.save(self.record_path)
+        print(f"Saved {len(self.recorder)} steps demo to {path}")
 
     def _calibrate_to_current_ee(self) -> None:
         self.q_ref = self.scene.data.qpos[self.arm_idx].copy()
@@ -81,6 +119,10 @@ class TeleopPoseController:
         self.scene.set_target_position(ee_pos)
         self._ee_path = [ee_pos.copy()]
         self._ee_trace = [ee_pos.copy()]
+        if self.recorder is not None:
+            # Each calibration starts a fresh demo from the current pose.
+            self.recorder.start()
+            self._was_engaged = False
         print(f"Teleop calibrated at EE pos={np.round(ee_pos, 4)}")
 
     def _simulate(self, viewer) -> None:

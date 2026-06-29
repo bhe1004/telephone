@@ -74,6 +74,14 @@ def parse_args():
     parser.add_argument("--port", type=int, default=None, help="Override teleop WebSocket port.")
     parser.add_argument("--no-tunnel", action="store_true", help="Do not start cloudflared.")
     parser.add_argument(
+        "--record",
+        type=str,
+        default=None,
+        metavar="PATH.npz",
+        help="Record the teleop episode and save it as a DIVAS demo .npz "
+        "(recording starts at each Calibrate / Zero).",
+    )
+    parser.add_argument(
         "--tunnel-timeout",
         type=float,
         default=20.0,
@@ -208,6 +216,7 @@ def main():
         control_rate=cfg.environment.stabilization.control_rate,
         viewer_speed=viewer_config.speed,
         overlay=overlay,
+        record_path=args.record,
     )
     web_server = TeleopWebServer(teleop_state, server_config)
 
@@ -242,6 +251,7 @@ def main():
             while viewer.is_running():
                 teleop_controller.step(viewer)
     finally:
+        teleop_controller.save_recording()
         web_server.stop()
         if tunnel is not None:
             tunnel.stop()
