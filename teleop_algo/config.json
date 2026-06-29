@@ -1,0 +1,53 @@
+{
+  "_comment": "Phone teleoperation config. main.py serves index.html and maps iPhone sensors to Franka EE target pose.",
+  "server": {
+    "host": "0.0.0.0",
+    "port": 8000,
+    "index_path": "index.html"
+  },
+  "phone": {
+    "_pos_comment": "Velocity (rate) control: accel -> world frame -> leaky velocity -> EE motion. ZUPT + rotation gating + engage clutch bound the drift.",
+    "accel_filter_alpha": 0.3,
+    "accel_deadband": 0.04,
+    "vel_gain": 0.7,
+    "vel_leak": 2.0,
+    "v_max": 1.2,
+    "dp_max": 0.009,
+    "zupt_accel_thresh": 0.12,
+    "zupt_gyro_thresh": 8.0,
+    "zupt_count": 4,
+    "rot_gate_thresh": 25.0,
+    "engage_settle_time": 0.3,
+    "bias_adapt_alpha": 0.02,
+    "use_accel_g_fallback": false,
+    "_world_to_robot_comment": "Maps Earth frame (x=East, y=North, z=Up) to robot base (x=forward, y=left, z=up).",
+    "world_to_robot": [
+      [0.0, 1.0, 0.0],
+      [-1.0, 0.0, 0.0],
+      [0.0, 0.0, 1.0]
+    ],
+    "orientation_scale": [1.15, 1.15, 0.65],
+    "max_angle_deg": [70.0, 70.0, 90.0],
+    "workspace_min": [0.25, -0.30, 0.10],
+    "workspace_max": [0.70, 0.30, 0.70]
+  },
+  "webxr": {
+    "_comment": "Galaxy/Android WebXR (ARCore) 6DOF pose teleop. main.py --device android.",
+    "position_scale": [1.0, 1.0, 1.0],
+    "_pos_axis_map_comment": "Maps WebXR frame (x=right, y=up, z=toward viewer) to robot base (x=forward, y=left, z=up).",
+    "pos_axis_map": [
+      [0.0, 0.0, -1.0],
+      [-1.0, 0.0, 0.0],
+      [0.0, 1.0, 0.0]
+    ],
+    "orientation_scale": 1.0,
+    "workspace_min": [0.25, -0.30, 0.10],
+    "workspace_max": [0.70, 0.30, 0.70]
+  },
+  "control": {
+    "position_gain": 12.0,
+    "orientation_gain": 8.0,
+    "max_linear_speed": 1.1,
+    "max_angular_speed": 4.0
+  }
+}
