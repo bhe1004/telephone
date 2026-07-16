@@ -1,0 +1,16 @@
+{
+  "type": "control_event",
+  "protocol_version": 1,
+  "sequence": 4,
+  "event": "SESSION_RUNNING",
+  "timestamp_ns": 123456789012345,
+  "pairing_session_id": "pair-0123456789abcdef0123456789abcdef",
+  "session_id": "session-0123456789abcdef0123456789abcdef",
+  "request_id": "request-teleop-001",
+  "detail": {
+    "environment": "LiftCube-v0",
+    "robot": "Franka-v0",
+    "mode": "teleop",
+    "observations": ["state", "front"]
+  }
+}

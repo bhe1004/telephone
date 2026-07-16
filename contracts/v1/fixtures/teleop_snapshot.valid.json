@@ -1,0 +1,18 @@
+{
+  "type": "teleop_snapshot",
+  "protocol_version": 1,
+  "packet_seq": 42,
+  "pose_seq": 39,
+  "received_timestamp_ns": 123456789012500,
+  "source_timestamp_ns": 123456789012000,
+  "session_id": "session-0123456789abcdef",
+  "session_active": true,
+  "clutch": true,
+  "emergency_stop": false,
+  "position_m": [0.02, -0.01, 0.04],
+  "orientation_xyzw": [0.0, 0.0, 0.049979, 0.99875],
+  "gripper": 1.0,
+  "tracking_state": "TRACKING",
+  "event": "POSE"
+}
+

@@ -1,0 +1,11 @@
+{
+  "type": "control_event",
+  "protocol_version": 1,
+  "sequence": -1,
+  "event": "RAW_SECRET",
+  "timestamp_ns": -2,
+  "pairing_session_id": "short",
+  "session_id": null,
+  "request_id": null,
+  "detail": {}
+}

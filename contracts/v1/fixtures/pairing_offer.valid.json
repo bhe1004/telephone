@@ -1,0 +1,8 @@
+{
+  "type": "pairing_offer",
+  "protocol_version": 1,
+  "endpoint": "inprocess://telephone",
+  "pairing_session_id": "pair-0123456789abcdef0123456789abcdef",
+  "expires_at": 1783940000.0,
+  "secret": "pairing-secret-0123456789abcdef0123456789abcdef"
+}

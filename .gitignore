@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+
+.coverage
+.coverage.*
+.pytest_cache/
+.ruff_cache/
+
+build/
+dist/
+*.egg-info/
+
+.venv/
+venv/
+
+# Recorded LeRobot datasets (dataset_root in ~/.config/telephone/config.json)
+/dataset/

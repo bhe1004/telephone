@@ -1,0 +1,11 @@
+{
+  "type": "udp_haptic",
+  "protocol_version": 1,
+  "session_id": "session-phase4-contract-0123456789abcdef",
+  "feedback_seq": 0,
+  "source_timestamp_ns": 123456999,
+  "mode": "NONE",
+  "intensity": 0.0,
+  "ttl_ms": 100,
+  "auth_tag": "8065c86ed6918d12eb58448bdaeca44fa71cd80f08d4f8b6722d0d4ed5722372"
+}

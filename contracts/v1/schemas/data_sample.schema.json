@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://telephone.dev/contracts/v1/data_sample.schema.json",
+  "title": "Telephone action and observation sample",
+  "type": "object",
+  "required": ["action", "observation"],
+  "properties": {
+    "action": {
+      "type": "array",
+      "prefixItems": [
+        {"type": "number"},
+        {"type": "number"},
+        {"type": "number"},
+        {"type": "number"},
+        {"type": "number"},
+        {"type": "number"},
+        {"type": "number", "minimum": 0.0, "maximum": 1.0}
+      ],
+      "items": false,
+      "minItems": 7,
+      "maxItems": 7
+    },
+    "observation": {
+      "type": "object",
+      "required": ["observation.state"],
+      "properties": {
+        "observation.state": {
+          "type": "array",
+          "items": {"type": "number"},
+          "minItems": 22,
+          "maxItems": 22
+        },
+        "observation.images.front": {
+          "type": "object",
+          "required": ["dtype", "shape", "layout", "color_space"],
+          "properties": {
+            "dtype": {"const": "uint8"},
+            "shape": {"const": [256, 256, 3]},
+            "layout": {"const": "HWC"},
+            "color_space": {"const": "RGB"}
+          },
+          "additionalProperties": false
+        },
+        "observation.images.side": {
+          "type": "object",
+          "required": ["dtype", "shape", "layout", "color_space"],
+          "properties": {
+            "dtype": {"const": "uint8"},
+            "shape": {"const": [256, 256, 3]},
+            "layout": {"const": "HWC"},
+            "color_space": {"const": "RGB"}
+          },
+          "additionalProperties": false
+        },
+        "observation.images.top": {
+          "type": "object",
+          "required": ["dtype", "shape", "layout", "color_space"],
+          "properties": {
+            "dtype": {"const": "uint8"},
+            "shape": {"const": [256, 256, 3]},
+            "layout": {"const": "HWC"},
+            "color_space": {"const": "RGB"}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

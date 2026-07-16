@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://telephone.dev/contracts/v1/runtime_catalog.schema.json",
+  "title": "Telephone runtime catalog",
+  "type": "object",
+  "required": [
+    "type",
+    "protocol_version",
+    "session_config_version",
+    "environments",
+    "robots",
+    "compatible_pairs",
+    "observations_by_pair",
+    "dataset_profiles",
+    "capabilities"
+  ],
+  "properties": {
+    "type": {"const": "runtime_catalog"},
+    "protocol_version": {"const": 1},
+    "session_config_version": {"const": 1},
+    "environments": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/descriptor"},
+      "minItems": 1
+    },
+    "robots": {
+      "type": "array",
+      "items": {
+        "allOf": [
+          {"$ref": "#/$defs/descriptor"},
+          {
+            "type": "object",
+            "required": ["capabilities"],
+            "properties": {
+              "capabilities": {
+                "type": "array",
+                "items": {"type": "string", "minLength": 1},
+                "uniqueItems": true
+              }
+            }
+          }
+        ]
+      },
+      "minItems": 1
+    },
+    "compatible_pairs": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/pair"},
+      "minItems": 1
+    },
+    "observations_by_pair": {
+      "type": "array",
+      "items": {
+        "allOf": [
+          {"$ref": "#/$defs/pair"},
+          {
+            "type": "object",
+            "required": ["options"],
+            "properties": {
+              "options": {
+                "type": "array",
+                "items": {"$ref": "#/$defs/observation"},
+                "minItems": 1
+              }
+            }
+          }
+        ]
+      },
+      "minItems": 1
+    },
+    "dataset_profiles": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true
+    },
+    "capabilities": {
+      "type": "object",
+      "required": ["modes", "transports", "haptic_modes"],
+      "properties": {
+        "modes": {
+          "type": "array",
+          "items": {"enum": ["teleop", "record"]},
+          "uniqueItems": true
+        },
+        "transports": {
+          "type": "array",
+          "items": {"enum": ["udp", "websocket"]},
+          "uniqueItems": true
+        },
+        "haptic_modes": {
+          "type": "array",
+          "items": {"enum": ["NONE", "BODY_COLLISION", "GRASP_HOLD"]},
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "descriptor": {
+      "type": "object",
+      "required": ["id", "label", "version"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "label": {"type": "string", "minLength": 1},
+        "version": {"type": "integer", "minimum": 1},
+        "capabilities": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "pair": {
+      "type": "object",
+      "required": ["environment", "robot"],
+      "properties": {
+        "environment": {"type": "string", "minLength": 1},
+        "robot": {"type": "string", "minLength": 1},
+        "options": {"type": "array"}
+      },
+      "additionalProperties": false
+    },
+    "observation": {
+      "type": "object",
+      "required": ["id", "dataset_key", "shape", "dtype", "description", "required", "default"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "dataset_key": {"type": "string", "minLength": 1},
+        "shape": {
+          "type": "array",
+          "items": {"type": "integer", "minimum": 1},
+          "minItems": 1
+        },
+        "dtype": {"enum": ["float32", "uint8"]},
+        "description": {"type": "string", "minLength": 1},
+        "required": {"type": "boolean"},
+        "default": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
+

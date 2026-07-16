@@ -1,0 +1,77 @@
+{
+  "contract_version": 1,
+  "action": {
+    "id": "telephone.cartesian_corrective.v1",
+    "dtype": "float32",
+    "shape": [7],
+    "fields": [
+      {"name": "translation_error_base", "slice": [0, 3], "unit": "m"},
+      {"name": "rotation_error_base", "slice": [3, 6], "unit": "rad", "representation": "rotation_vector"},
+      {"name": "gripper_target", "slice": [6, 7], "range": [0.0, 1.0]}
+    ]
+  },
+  "state": {
+    "dataset_key": "observation.state",
+    "dtype": "float32",
+    "shape": [22],
+    "fields": [
+      {"name": "arm_joint_position", "slice": [0, 7], "unit": "rad"},
+      {"name": "arm_joint_velocity", "slice": [7, 14], "unit": "rad/s"},
+      {"name": "ee_position_base", "slice": [14, 17], "unit": "m"},
+      {"name": "ee_quaternion_xyzw", "slice": [17, 21], "unit": "unit_quaternion"},
+      {"name": "gripper_state", "slice": [21, 22], "range": [0.0, 1.0]}
+    ]
+  },
+  "front_image": {
+    "dataset_key": "observation.images.front",
+    "dtype": "uint8",
+    "shape": [256, 256, 3],
+    "layout": "HWC",
+    "color_space": "RGB"
+  },
+  "optional_camera_images": {
+    "maximum_selected": 3,
+    "options": [
+      {"id": "front", "dataset_key": "observation.images.front"},
+      {"id": "side", "dataset_key": "observation.images.side"},
+      {"id": "top", "dataset_key": "observation.images.top"}
+    ],
+    "dtype": "uint8",
+    "shape": [256, 256, 3],
+    "layout": "HWC",
+    "color_space": "RGB"
+  },
+  "automatic_dataset_fields": {
+    "timestamp": {
+      "dtype": "float32",
+      "unit": "s",
+      "meaning": "LeRobot frame_index divided by configured fps"
+    },
+    "telephone.control_timestamp_ns": {
+      "dtype": "int64",
+      "shape": [1],
+      "unit": "ns",
+      "meaning": "monotonic control timestamp when action was applied"
+    },
+    "telephone.segment_index": {
+      "dtype": "int64",
+      "shape": [1],
+      "meaning": "zero-based contiguous active-time segment from clutch or a binary gripper operation"
+    },
+    "telephone.success": {
+      "dtype": "bool",
+      "shape": [1],
+      "meaning": "task success state at the end of the applied action"
+    },
+    "next.reward": {
+      "dtype": "float32",
+      "shape": [1],
+      "meaning": "task reward returned by the environment step"
+    },
+    "next.done": {
+      "dtype": "bool",
+      "shape": [1],
+      "meaning": "environment terminated or truncated at this action boundary"
+    }
+  }
+}

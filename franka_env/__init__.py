@@ -1,2 +1,0 @@
-"""Structured Franka MBD package."""
-

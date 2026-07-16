@@ -1,0 +1,69 @@
+{
+  "type": "runtime_catalog",
+  "protocol_version": 1,
+  "session_config_version": 1,
+  "environments": [
+    {"id": "LiftCube-v0", "label": "Lift Cube", "version": 1}
+  ],
+  "robots": [
+    {
+      "id": "Franka-v0",
+      "label": "Franka Research 3",
+      "version": 1,
+      "capabilities": ["cartesian_pose", "parallel_gripper", "finger_contacts"]
+    }
+  ],
+  "compatible_pairs": [
+    {"environment": "LiftCube-v0", "robot": "Franka-v0"}
+  ],
+  "observations_by_pair": [
+    {
+      "environment": "LiftCube-v0",
+      "robot": "Franka-v0",
+      "options": [
+        {
+          "id": "state",
+          "dataset_key": "observation.state",
+          "shape": [22],
+          "dtype": "float32",
+          "description": "Joint state, end-effector pose and gripper state",
+          "required": true,
+          "default": true
+        },
+        {
+          "id": "front",
+          "dataset_key": "observation.images.front",
+          "shape": [256, 256, 3],
+          "dtype": "uint8",
+          "description": "Front RGB camera",
+          "required": false,
+          "default": true
+        },
+        {
+          "id": "side",
+          "dataset_key": "observation.images.side",
+          "shape": [256, 256, 3],
+          "dtype": "uint8",
+          "description": "Side RGB camera",
+          "required": false,
+          "default": false
+        },
+        {
+          "id": "top",
+          "dataset_key": "observation.images.top",
+          "shape": [256, 256, 3],
+          "dtype": "uint8",
+          "description": "Top RGB camera",
+          "required": false,
+          "default": false
+        }
+      ]
+    }
+  ],
+  "dataset_profiles": ["default"],
+  "capabilities": {
+    "modes": ["teleop", "record"],
+    "transports": ["udp", "websocket"],
+    "haptic_modes": ["NONE", "BODY_COLLISION", "GRASP_HOLD"]
+  }
+}

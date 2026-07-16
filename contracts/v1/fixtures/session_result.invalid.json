@@ -1,0 +1,11 @@
+{
+  "type": "session_started",
+  "protocol_version": 1,
+  "session_config_version": 1,
+  "session_id": "short",
+  "request_id": "",
+  "state": "STARTING",
+  "environment": "LiftCube-v0",
+  "robot": "Franka-v0",
+  "mode": "unknown"
+}

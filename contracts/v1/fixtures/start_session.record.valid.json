@@ -1,0 +1,15 @@
+{
+  "type": "start_session",
+  "protocol_version": 1,
+  "session_config_version": 1,
+  "request_id": "request-record-001",
+  "environment": "LiftCube-v0",
+  "robot": "Franka-v0",
+  "mode": "record",
+  "haptics_enabled": false,
+  "observations": ["state", "front"],
+  "task": "Lift the cube from the table",
+  "episodes": 20,
+  "dataset_profile": "default",
+  "dataset_name": "lift_cube_demo"
+}

@@ -1,0 +1,11 @@
+{
+  "type": "session_started",
+  "protocol_version": 1,
+  "session_config_version": 1,
+  "session_id": "session-0123456789abcdef0123456789abcdef",
+  "request_id": "request-teleop-001",
+  "state": "RUNNING",
+  "environment": "LiftCube-v0",
+  "robot": "Franka-v0",
+  "mode": "teleop"
+}

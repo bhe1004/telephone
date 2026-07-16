@@ -1,0 +1,14 @@
+{
+  "type": "start_session",
+  "protocol_version": 1,
+  "session_config_version": 1,
+  "request_id": "request-record-invalid",
+  "environment": "LiftCube-v0",
+  "robot": "Franka-v0",
+  "mode": "record",
+  "haptics_enabled": false,
+  "observations": ["front"],
+  "episodes": 0,
+  "dataset_profile": "default",
+  "dataset_name": "invalid/name"
+}

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://telephone.dev/contracts/v1/control_event.schema.json",
+  "title": "Telephone coordinator control event",
+  "type": "object",
+  "required": ["type", "protocol_version", "sequence", "event", "timestamp_ns", "pairing_session_id", "session_id", "request_id", "detail"],
+  "properties": {
+    "type": {"const": "control_event"},
+    "protocol_version": {"const": 1},
+    "sequence": {"type": "integer", "minimum": 0},
+    "event": {
+      "enum": ["COORDINATOR_READY", "APP_PAIRED", "CATALOG_SENT", "START_SESSION_REQUESTED", "SESSION_STARTING", "SESSION_RUNNING", "SESSION_FINISHING", "SESSION_STOPPED", "SESSION_ERROR"]
+    },
+    "timestamp_ns": {"type": "integer", "minimum": 0},
+    "pairing_session_id": {"type": "string", "minLength": 16, "maxLength": 128},
+    "session_id": {"oneOf": [{"type": "string", "minLength": 16, "maxLength": 128}, {"type": "null"}]},
+    "request_id": {"oneOf": [{"type": "string", "minLength": 1, "maxLength": 128}, {"type": "null"}]},
+    "detail": {"type": "object"}
+  },
+  "additionalProperties": false
+}

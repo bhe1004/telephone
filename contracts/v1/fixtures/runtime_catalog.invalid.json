@@ -1,0 +1,16 @@
+{
+  "type": "runtime_catalog",
+  "protocol_version": 2,
+  "session_config_version": 1,
+  "environments": [],
+  "robots": [],
+  "compatible_pairs": [],
+  "observations_by_pair": [],
+  "dataset_profiles": ["default"],
+  "capabilities": {
+    "modes": ["record"],
+    "transports": ["bluetooth"],
+    "haptic_modes": ["RAW_FORCE"]
+  }
+}
+

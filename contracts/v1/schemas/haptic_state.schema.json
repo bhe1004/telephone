@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://telephone.dev/contracts/v1/haptic_state.schema.json",
+  "title": "Telephone haptic feedback state",
+  "type": "object",
+  "required": [
+    "type",
+    "protocol_version",
+    "session_id",
+    "feedback_seq",
+    "source_timestamp_ns",
+    "mode",
+    "intensity",
+    "ttl_ms"
+  ],
+  "properties": {
+    "type": {"const": "haptic_state"},
+    "protocol_version": {"const": 1},
+    "session_id": {"type": "string", "minLength": 16, "maxLength": 256},
+    "feedback_seq": {"type": "integer", "minimum": 0},
+    "source_timestamp_ns": {"type": "integer", "minimum": 0},
+    "mode": {"enum": ["NONE", "BODY_COLLISION", "GRASP_HOLD"]},
+    "intensity": {"type": "number", "minimum": 0, "maximum": 1},
+    "ttl_ms": {"type": "integer", "minimum": 1, "maximum": 1000}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"mode": {"const": "NONE"}}},
+      "then": {"properties": {"intensity": {"const": 0}}},
+      "else": {"properties": {"intensity": {"exclusiveMinimum": 0}}}
+    }
+  ],
+  "additionalProperties": false
+}

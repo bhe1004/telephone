@@ -1,0 +1,10 @@
+{
+  "type": "haptic_state",
+  "protocol_version": 1,
+  "session_id": "session-0123456789abcdef",
+  "feedback_seq": 281,
+  "source_timestamp_ns": 123456789012345,
+  "mode": "GRASP_HOLD",
+  "intensity": 0.5,
+  "ttl_ms": 250
+}

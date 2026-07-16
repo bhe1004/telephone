@@ -1,0 +1,17 @@
+{
+  "type": "udp_control",
+  "protocol_version": 1,
+  "packet_seq": 0,
+  "pose_seq": 0,
+  "source_timestamp_ns": 123456789,
+  "session_id": "session-phase4-contract-0123456789abcdef",
+  "session_active": true,
+  "clutch": false,
+  "emergency_stop": false,
+  "position_m": [0.0, 0.0, 0.0],
+  "orientation_xyzw": [0.0, 0.0, 0.0, 1.0],
+  "gripper": 0.0,
+  "tracking_state": "TRACKING",
+  "event": "SESSION_STARTED",
+  "auth_tag": "31e6ef6bbb83bd1da3c6dc396a2a56985551d20e9b57be879685b5308fe142d6"
+}

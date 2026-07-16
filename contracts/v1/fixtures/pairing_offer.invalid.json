@@ -1,0 +1,8 @@
+{
+  "type": "pairing_offer",
+  "protocol_version": 2,
+  "endpoint": "",
+  "pairing_session_id": "short",
+  "expires_at": 0,
+  "secret": "short"
+}

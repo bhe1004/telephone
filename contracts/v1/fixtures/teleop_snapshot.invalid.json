@@ -1,0 +1,18 @@
+{
+  "type": "teleop_snapshot",
+  "protocol_version": 1,
+  "packet_seq": -1,
+  "pose_seq": 39,
+  "received_timestamp_ns": 123456789012500,
+  "source_timestamp_ns": 123456789012000,
+  "session_id": "short",
+  "session_active": true,
+  "clutch": true,
+  "emergency_stop": false,
+  "position_m": [0.02, -0.01],
+  "orientation_xyzw": [0.0, 0.0, 1.5],
+  "gripper": -0.2,
+  "tracking_state": "UNKNOWN",
+  "event": "MOVE"
+}
+

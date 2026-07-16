@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://telephone.dev/contracts/v1/pairing_offer.schema.json",
+  "title": "Telephone one-time pairing offer",
+  "type": "object",
+  "required": ["type", "protocol_version", "endpoint", "pairing_session_id", "expires_at", "secret"],
+  "properties": {
+    "type": {"const": "pairing_offer"},
+    "protocol_version": {"const": 1},
+    "endpoint": {"type": "string", "minLength": 1, "maxLength": 512},
+    "pairing_session_id": {"type": "string", "minLength": 16, "maxLength": 128},
+    "expires_at": {"type": "number", "exclusiveMinimum": 0},
+    "secret": {"type": "string", "minLength": 32, "maxLength": 256}
+  },
+  "additionalProperties": false
+}

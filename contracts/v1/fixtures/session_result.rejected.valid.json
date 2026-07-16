@@ -1,0 +1,14 @@
+{
+  "type": "session_rejected",
+  "protocol_version": 1,
+  "session_config_version": 1,
+  "request_id": "request-record-invalid",
+  "errors": [
+    {
+      "field": "observations",
+      "code": "missing_required",
+      "message": "Required observations are missing: state.",
+      "allowed": ["state", "front"]
+    }
+  ]
+}

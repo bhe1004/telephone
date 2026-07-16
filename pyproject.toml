@@ -1,0 +1,68 @@
+[build-system]
+requires = ["setuptools>=71,<81"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "telephone"
+version = "0.1.0.dev0"
+description = "Phone-first robot teleoperation and LeRobot data collection runtime"
+readme = "README.md"
+requires-python = ">=3.10,<3.11"
+authors = [
+  {name = "Telephone contributors"}
+]
+keywords = ["robotics", "teleoperation", "mujoco", "lerobot"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence"
+]
+dependencies = [
+  "aiohttp>=3.10,<4",
+  "lerobot==0.4.4",
+  "mujoco==3.10.0",
+  # GUI build (Qt HighGUI) — the PC camera preview uses cv2.imshow, which the
+  # headless wheel cannot do. It coexists with MuJoCo's OpenGL windows where
+  # pygame/SDL does not. lerobot pins opencv-python-headless, but the full wheel
+  # provides the same cv2 module, so its runtime imports still resolve.
+  "opencv-python==4.12.0.88",
+  "pygame>=2.5,<2.7",
+  "pin==4.0.0",
+  "qrcode>=8,<9"
+]
+
+[project.optional-dependencies]
+dev = [
+  "jsonschema>=4.23,<5",
+  "pytest>=8.1,<9",
+  "pytest-cov>=5,<8",
+  "ruff>=0.9,<1"
+]
+
+[project.scripts]
+telephone = "telephone.cli.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+telephone = ["py.typed"]
+"telephone.dashboard.static" = ["*.html"]
+"telephone.transports.static" = ["*.html"]
+"telephone.envs.task.lift_cube.assets" = ["*.xml"]
+"telephone.robots.assets.fr3" = ["*.xml", "*.md", "*.png", "LICENSE", "assets/*.obj", "assets/*.stl"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

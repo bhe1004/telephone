@@ -1,0 +1,577 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>Telephone WebXR</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: #0d1117; color: #f0f4f8; }
+    main {
+      min-height: 100vh; display: flex; flex-direction: column; gap: 12px;
+      padding: max(18px, env(safe-area-inset-top)) 16px max(18px, env(safe-area-inset-bottom));
+    }
+    h1 { margin: 0; font-size: 24px; }
+    .subtitle { margin: 0; color: #aeb8c4; }
+    .connection { display: flex; align-items: center; gap: 8px; color: #aeb8c4; }
+    .connection-dot { width: 10px; height: 10px; border-radius: 50%; background: #ff7070; }
+    .connection.connected .connection-dot { background: #66e3b4; }
+    .settings { padding: 12px; border: 1px solid #303b48; border-radius: 12px; background: #151c24; }
+    .settings label { display: block; margin: 8px 0; color: #dbe4ee; }
+    select { width: 100%; margin-top: 6px; padding: 12px; border-radius: 10px; font-size: 17px; }
+    input[type="checkbox"] { width: 20px; height: 20px; vertical-align: middle; margin-right: 8px; }
+    button {
+      width: 100%; min-height: 64px; border: 0; border-radius: 12px;
+      font-size: 20px; font-weight: 750; color: #07120e; background: #66e3b4;
+      touch-action: none;
+    }
+    button.secondary { background: #8fc4ff; color: #07121d; }
+    button.warning { background: #ff7070; color: #240606; }
+    button.engage { min-height: 116px; margin-top: auto; background: #ffb45e; color: #201105; }
+    button.engage.active { background: #ff744f; color: white; }
+    button:disabled { opacity: .42; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Telephone · Lift Cube</h1>
+    <p class="subtitle">LiftCube-v0 · Franka-v0 · WebXR test client</p>
+    <div id="connection" class="connection"><span class="connection-dot"></span><span id="connection-text">Not connected</span></div>
+    <section class="settings">
+      <label>Camera data
+        <select id="camera-count">
+          <option value="0">Do not use cameras</option>
+          <option value="1" selected>1 camera</option>
+          <option value="2">2 cameras</option>
+          <option value="3">3 cameras</option>
+        </select>
+      </label>
+      <label><input id="camera-adjust" type="checkbox" checked>Adjust camera pose on this PC</label>
+      <button id="camera-apply" class="secondary" disabled>Prepare cameras</button>
+    </section>
+    <button id="start" disabled>1 · Start AR</button>
+    <button id="zero" class="secondary" disabled>2 · Set neutral pose</button>
+    <div class="row">
+      <button id="gripper" class="secondary" disabled>Gripper: Open</button>
+      <button id="haptics" class="secondary" disabled>Haptics: On</button>
+    </div>
+    <button id="estop" class="warning" disabled>Emergency stop</button>
+    <section id="recording" hidden>
+      <div class="row">
+        <button id="episode-start" class="secondary" disabled>3 · Start episode</button>
+        <button id="episode-finish" class="secondary" disabled>Finish episode</button>
+      </div>
+      <div class="row">
+        <button id="episode-save" disabled>Save episode</button>
+        <button id="episode-retry" class="secondary" disabled>Retry episode</button>
+      </div>
+      <button id="episode-discard" class="warning" disabled>Discard episode</button>
+    </section>
+    <button id="engage" class="engage" disabled>4 · Hold to control</button>
+    <button id="end-session" class="secondary" disabled>End session &amp; save</button>
+  </main>
+  <script>
+    "use strict";
+    const PROTOCOL_VERSION = 1;
+    const params = new URLSearchParams(location.search);
+    const token = params.get("token") || "";
+    const recordMode = params.get("record") === "1";
+    const startButton = document.getElementById("start");
+    const zeroButton = document.getElementById("zero");
+    const gripperButton = document.getElementById("gripper");
+    const estopButton = document.getElementById("estop");
+    const hapticsButton = document.getElementById("haptics");
+    const engageButton = document.getElementById("engage");
+    const endSessionButton = document.getElementById("end-session");
+    const connection = document.getElementById("connection");
+    const connectionText = document.getElementById("connection-text");
+    const cameraCount = document.getElementById("camera-count");
+    const cameraAdjust = document.getElementById("camera-adjust");
+    const cameraApply = document.getElementById("camera-apply");
+    const recordingSection = document.getElementById("recording");
+    const episodeStartButton = document.getElementById("episode-start");
+    const episodeFinishButton = document.getElementById("episode-finish");
+    const episodeSaveButton = document.getElementById("episode-save");
+    const episodeRetryButton = document.getElementById("episode-retry");
+    const episodeDiscardButton = document.getElementById("episode-discard");
+
+    let websocket = null;
+    let xrSession = null;
+    let referenceSpace = null;
+    let gl = null;
+    let tracking = false;
+    let ready = false;
+    let clutch = false;
+    let gripper = 0.0;
+    let emergencyStop = false;
+    let sent = 0;
+    let latestPosition = [0, 0, 0];
+    let latestOrientation = [0, 0, 0, 1];
+    let recordingState = recordMode ? "CONNECTING" : "DISABLED";
+    let recordingFrames = 0;
+    let cameraConfigurationComplete = false;
+    const recordingStorageKey = `telephone.recording.${token}.`;
+    let recordingClientId = sessionStorage.getItem(`${recordingStorageKey}client_id`);
+    if (!recordingClientId) {
+      recordingClientId = crypto.randomUUID
+        ? crypto.randomUUID()
+        : `webxr-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      sessionStorage.setItem(`${recordingStorageKey}client_id`, recordingClientId);
+    }
+    const storedCommandSeq = Number(sessionStorage.getItem(`${recordingStorageKey}next_seq`));
+    let recordingCommandSeq = Number.isSafeInteger(storedCommandSeq) && storedCommandSeq >= 0
+      ? storedCommandSeq : 0;
+    let recordingPending = null;
+    try {
+      recordingPending = JSON.parse(sessionStorage.getItem(`${recordingStorageKey}pending`) || "null");
+    } catch (_) {
+      sessionStorage.removeItem(`${recordingStorageKey}pending`);
+    }
+    if (recordMode) recordingSection.hidden = false;
+
+    class HapticController {
+      constructor() {
+        this.enabled = true;
+        this.mode = "NONE";
+        this.intensity = 0.0;
+        this.expiresAt = 0;
+        this.timer = null;
+        this.lastSequence = -1;
+        this.suspended = true;
+        this.lastFeedbackAt = 0;
+        this.lastFeedbackMode = "NONE";
+        this.lastVibrateAt = 0;
+        this.lastVibrateAccepted = null;
+        this.lastError = "";
+      }
+
+      get supported() { return typeof navigator.vibrate === "function"; }
+
+      setEnabled(enabled) {
+        this.enabled = Boolean(enabled);
+        if (!this.enabled) this.stop();
+        else if (!this.suspended && this.mode !== "NONE" && this.expiresAt > performance.now()) this.tick();
+      }
+
+      setSuspended(suspended) {
+        this.suspended = Boolean(suspended);
+        if (this.suspended) this.stop();
+      }
+
+      accept(feedback) {
+        if (feedback.type !== "haptic_state") return;
+        if (!Number.isInteger(feedback.feedback_seq) || feedback.feedback_seq <= this.lastSequence) return;
+        if (!Number.isFinite(feedback.intensity) || feedback.intensity < 0 || feedback.intensity > 1) return;
+        if (!Number.isInteger(feedback.ttl_ms) || feedback.ttl_ms < 1 || feedback.ttl_ms > 1000) return;
+        this.lastSequence = feedback.feedback_seq;
+        this.lastFeedbackAt = performance.now();
+        this.lastFeedbackMode = feedback.mode;
+        if (feedback.mode === "NONE") { this.stop(); return; }
+        if (!["BODY_COLLISION", "GRASP_HOLD"].includes(feedback.mode)) return;
+        if (feedback.intensity <= 0) return;
+        const transition = feedback.mode !== this.mode;
+        this.mode = feedback.mode;
+        this.intensity = feedback.intensity;
+        this.expiresAt = performance.now() + feedback.ttl_ms;
+        if (!this.enabled || this.suspended || !this.supported) return;
+        if (transition || this.timer === null) {
+          this.cancelEffect();
+          this.tick();
+        }
+      }
+
+      tick() {
+        this.timer = null;
+        const remaining = this.expiresAt - performance.now();
+        if (!this.enabled || this.suspended || !this.supported || this.mode === "NONE" || remaining <= 0) {
+          this.stop();
+          return;
+        }
+        let delay;
+        if (this.mode === "BODY_COLLISION") {
+          const onMs = Math.round(60 + 140 * this.intensity);
+          const offMs = Math.round(100 * (1 - this.intensity));
+          this.vibrate(onMs);
+          delay = onMs + offMs;
+        } else {
+          const pulseMs = Math.round(20 + 40 * this.intensity);
+          this.vibrate(pulseMs);
+          delay = 300;
+        }
+        this.timer = setTimeout(() => this.tick(), Math.min(delay, Math.max(1, remaining)));
+      }
+
+      vibrate(pattern) {
+        if (!this.supported) {
+          this.lastVibrateAccepted = false;
+          this.lastError = "Vibration API unavailable";
+          return false;
+        }
+        try {
+          this.lastVibrateAccepted = navigator.vibrate(pattern);
+          this.lastVibrateAt = performance.now();
+          this.lastError = this.lastVibrateAccepted ? "" : "Browser rejected vibration request";
+        } catch (error) {
+          this.lastVibrateAccepted = false;
+          this.lastError = String(error);
+        }
+        return this.lastVibrateAccepted;
+      }
+
+      cancelEffect() {
+        if (this.timer !== null) clearTimeout(this.timer);
+        this.timer = null;
+        if (this.supported) navigator.vibrate(0);
+      }
+
+      stop() {
+        this.cancelEffect();
+        this.mode = "NONE";
+        this.intensity = 0.0;
+        this.expiresAt = 0;
+      }
+    }
+
+    const haptics = new HapticController();
+
+    function setConnected(connected) {
+      connection.classList.toggle("connected", connected);
+      connectionText.textContent = connected ? "PC connected" : "Not connected";
+    }
+
+    function status(title, extra = "") {
+      if (["Disconnected", "Connection failed"].includes(title)) setConnected(false);
+      if (title.toLowerCase().includes("failed") || title.toLowerCase().includes("unavailable")) {
+        console.warn(title, extra);
+      }
+    }
+
+    function sourceTimestampNs() {
+      return Math.floor(performance.now() * 1000000);
+    }
+
+    function packet(event = "POSE", overrides = {}) {
+      return {
+        type: "webxr_control",
+        protocol_version: PROTOCOL_VERSION,
+        source_timestamp_ns: sourceTimestampNs(),
+        position_m: latestPosition,
+        orientation_xyzw: latestOrientation,
+        tracking,
+        clutch,
+        gripper,
+        emergency_stop: emergencyStop,
+        event,
+        ...overrides,
+      };
+    }
+
+    function send(event = "POSE", overrides = {}) {
+      if (!websocket || websocket.readyState !== WebSocket.OPEN) return;
+      if (websocket.bufferedAmount > 65536) return;
+      websocket.send(JSON.stringify(packet(event, overrides)));
+      sent += 1;
+    }
+
+    function sendStopSession() {
+      if (!websocket || websocket.readyState !== WebSocket.OPEN) return false;
+      websocket.send(JSON.stringify({
+        type: "webxr_stop_session",
+        protocol_version: PROTOCOL_VERSION,
+      }));
+      return true;
+    }
+
+    function connect() {
+      if (!token) throw new Error("QR access token is missing.");
+      if (websocket && websocket.readyState === WebSocket.OPEN) return Promise.resolve();
+      return new Promise((resolve, reject) => {
+        const scheme = location.protocol === "https:" ? "wss" : "ws";
+        websocket = new WebSocket(`${scheme}://${location.host}/ws?token=${encodeURIComponent(token)}`);
+        websocket.onopen = () => {
+          setConnected(true);
+          cameraApply.disabled = false;
+          endSessionButton.disabled = false;
+          if (recordingPending) websocket.send(JSON.stringify(recordingPending));
+          resolve();
+        };
+        websocket.onerror = () => reject(new Error("Telephone WebSocket connection failed."));
+        websocket.onclose = () => {
+          haptics.setSuspended(true);
+          release("SESSION_STOPPED");
+          ready = false;
+          zeroButton.disabled = true;
+          engageButton.disabled = true;
+          gripperButton.disabled = true;
+          estopButton.disabled = true;
+          hapticsButton.disabled = true;
+          cameraApply.disabled = true;
+          startButton.disabled = true;
+          endSessionButton.disabled = true;
+          updateRecordingButtons();
+          status("Disconnected", "Return to the PC and restart the Telephone WebXR session.");
+        };
+        websocket.onmessage = (message) => {
+          let feedback;
+          try { feedback = JSON.parse(message.data); } catch (_) { return; }
+          if (feedback.type === "recording_status") updateRecording(feedback);
+          else if (feedback.type === "camera_setup_status") updateCameraSetup(feedback);
+          else haptics.accept(feedback);
+        };
+      });
+    }
+
+    async function startAR() {
+      if (!cameraConfigurationComplete) return;
+      if (!navigator.xr) { status("WebXR unavailable", "Use Galaxy Chrome with ARCore installed."); return; }
+      let supported = false;
+      try { supported = await navigator.xr.isSessionSupported("immersive-ar"); } catch (_) {}
+      if (!supported) {
+        status("ARCore unavailable", "Update Chrome and Google Play Services for AR.");
+        return;
+      }
+      try { await connect(); } catch (error) { status("Connection failed", String(error)); return; }
+      try {
+        xrSession = await navigator.xr.requestSession("immersive-ar", {
+          optionalFeatures: ["dom-overlay", "local-floor"],
+          domOverlay: { root: document.querySelector("main") },
+        });
+      } catch (error) { status("AR start failed", String(error)); return; }
+
+      const canvas = document.createElement("canvas");
+      gl = canvas.getContext("webgl", { xrCompatible: true });
+      await gl.makeXRCompatible();
+      xrSession.updateRenderState({ baseLayer: new XRWebGLLayer(xrSession, gl) });
+      try { referenceSpace = await xrSession.requestReferenceSpace("local"); }
+      catch (_) { referenceSpace = await xrSession.requestReferenceSpace("viewer"); }
+
+      startButton.disabled = true;
+      zeroButton.disabled = false;
+      gripperButton.disabled = false;
+      estopButton.disabled = false;
+      hapticsButton.disabled = false;
+      haptics.setSuspended(false);
+      status("Tracking", "Hold the phone comfortably, then set the neutral pose.");
+      xrSession.addEventListener("end", () => {
+        haptics.setSuspended(true);
+        tracking = false;
+        release("TRACKING_LOST");
+        ready = false;
+        startButton.disabled = false;
+        zeroButton.disabled = true;
+        engageButton.disabled = true;
+        updateRecordingButtons();
+        status("AR ended", "Start AR again to continue.");
+      });
+      xrSession.requestAnimationFrame(onXRFrame);
+    }
+
+    function onXRFrame(_, frame) {
+      frame.session.requestAnimationFrame(onXRFrame);
+      const pose = frame.getViewerPose(referenceSpace);
+      if (pose) {
+        const p = pose.transform.position;
+        const q = pose.transform.orientation;
+        latestPosition = [p.x, p.y, p.z];
+        latestOrientation = [q.x, q.y, q.z, q.w];
+        tracking = true;
+        send();
+      } else if (tracking) {
+        haptics.setSuspended(true);
+        tracking = false;
+        ready = false;
+        release("TRACKING_LOST");
+        engageButton.disabled = true;
+        updateRecordingButtons();
+        status("Tracking lost", "Move to a textured, well-lit area and set the neutral pose again.");
+      }
+      const layer = frame.session.renderState.baseLayer;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    }
+
+    function release(event = "CLUTCH_RELEASED") {
+      const wasPressed = clutch;
+      clutch = false;
+      engageButton.classList.remove("active");
+      if (wasPressed || event !== "CLUTCH_RELEASED") send(event, { clutch: false });
+    }
+
+    function sendRecording(command) {
+      if (
+        !recordMode || recordingPending || !websocket || websocket.readyState !== WebSocket.OPEN
+      ) return;
+      release();
+      recordingPending = {
+        type: "webxr_recording",
+        protocol_version: PROTOCOL_VERSION,
+        command,
+        command_client_id: recordingClientId,
+        command_seq: recordingCommandSeq,
+      };
+      recordingCommandSeq += 1;
+      sessionStorage.setItem(`${recordingStorageKey}next_seq`, String(recordingCommandSeq));
+      sessionStorage.setItem(`${recordingStorageKey}pending`, JSON.stringify(recordingPending));
+      updateRecordingButtons();
+      websocket.send(JSON.stringify(recordingPending));
+    }
+
+    function updateRecordingButtons() {
+      const active = ["ARMED", "CAPTURING", "PAUSED"].includes(recordingState);
+      const waiting = recordingPending !== null;
+      episodeStartButton.disabled = waiting || !ready || !tracking || recordingState !== "READY";
+      episodeFinishButton.disabled = waiting || !active || recordingFrames < 1;
+      episodeSaveButton.disabled = waiting || recordingState !== "REVIEW";
+      episodeRetryButton.disabled = waiting || recordingState !== "REVIEW";
+      episodeDiscardButton.disabled = waiting || (
+        !active && recordingState !== "REVIEW" && recordingState !== "FAILED"
+      );
+      engageButton.disabled = !ready || !tracking || emergencyStop || !active || waiting;
+    }
+
+    function updateRecording(payload) {
+      recordingState = payload.state;
+      recordingFrames = payload.frames;
+      const acknowledgement = payload.command_ack;
+      if (
+        recordingPending && acknowledgement &&
+        acknowledgement.command_client_id === recordingPending.command_client_id &&
+        acknowledgement.command_seq === recordingPending.command_seq
+      ) {
+        recordingPending = null;
+        sessionStorage.removeItem(`${recordingStorageKey}pending`);
+      }
+      updateRecordingButtons();
+    }
+
+    function selectedCameraIds() {
+      return ["front", "side", "top"].slice(0, Number(cameraCount.value));
+    }
+
+    function updateCameraSetup(payload) {
+      if (payload.state === "COMPLETE") {
+        cameraConfigurationComplete = true;
+        cameraApply.textContent = "Cameras ready";
+        cameraApply.disabled = true;
+        cameraCount.disabled = true;
+        cameraAdjust.disabled = true;
+        startButton.disabled = false;
+      } else if (["CANCELED", "ERROR"].includes(payload.state)) {
+        cameraConfigurationComplete = false;
+        cameraApply.textContent = "Prepare cameras";
+        cameraApply.disabled = false;
+        if (payload.error) window.alert(payload.error);
+      } else if (payload.state === "CONFIGURING") {
+        cameraApply.textContent = "Complete setup on the PC";
+        cameraApply.disabled = true;
+      }
+    }
+
+    function submitCameraConfiguration() {
+      if (!websocket || websocket.readyState !== WebSocket.OPEN) return;
+      cameraConfigurationComplete = false;
+      cameraApply.disabled = true;
+      websocket.send(JSON.stringify({
+        type: "webxr_camera_config",
+        protocol_version: PROTOCOL_VERSION,
+        camera_ids: selectedCameraIds(),
+        adjust: cameraAdjust.checked && Number(cameraCount.value) > 0,
+      }));
+    }
+
+    setInterval(() => {
+      if (recordingPending && websocket && websocket.readyState === WebSocket.OPEN) {
+        websocket.send(JSON.stringify(recordingPending));
+      }
+    }, 1000);
+
+    startButton.addEventListener("click", startAR);
+    cameraApply.addEventListener("click", submitCameraConfiguration);
+    cameraCount.addEventListener("change", () => {
+      cameraAdjust.disabled = Number(cameraCount.value) === 0;
+      if (Number(cameraCount.value) === 0) cameraAdjust.checked = false;
+    });
+    zeroButton.addEventListener("click", () => {
+      if (!tracking || emergencyStop) return;
+      release();
+      ready = true;
+      haptics.setSuspended(false);
+      updateRecordingButtons();
+      if (!recordMode) engageButton.disabled = false;
+      send("ORIGIN_RESET", { clutch: false });
+      status(
+        recordMode ? "Neutral pose set" : "Ready",
+        recordMode
+          ? "Press 3 · Start episode before controlling the robot."
+          : "Press and hold only while intentionally moving the robot."
+      );
+    });
+    gripperButton.addEventListener("click", () => {
+      gripper = gripper > 0.5 ? 0.0 : 1.0;
+      gripperButton.textContent = gripper > 0.5 ? "Gripper: Closed" : "Gripper: Open";
+      send("GRIPPER_CHANGED");
+    });
+    estopButton.addEventListener("click", () => {
+      emergencyStop = true;
+      ready = false;
+      release("EMERGENCY_STOP");
+      engageButton.disabled = true;
+      updateRecordingButtons();
+      estopButton.disabled = true;
+      status("Emergency stop", "Restart the session on the PC before resuming.");
+    });
+    endSessionButton.addEventListener("click", () => {
+      release("SESSION_STOPPED");
+      ready = false;
+      if (!sendStopSession()) return;
+      engageButton.disabled = true;
+      endSessionButton.disabled = true;
+      updateRecordingButtons();
+      status(
+        "Ending session",
+        "Saving the dataset on the PC — keep this page open until it finishes.",
+      );
+    });
+    hapticsButton.addEventListener("click", () => {
+      haptics.setEnabled(!haptics.enabled);
+      hapticsButton.textContent = `Haptics: ${haptics.enabled ? "On" : "Off"}`;
+      if (haptics.enabled && !haptics.supported) {
+        status("Haptics unavailable", "This browser does not expose the Vibration API.");
+      }
+    });
+    episodeStartButton.addEventListener("click", () => sendRecording("START_EPISODE"));
+    episodeFinishButton.addEventListener("click", () => sendRecording("FINISH_EPISODE"));
+    episodeSaveButton.addEventListener("click", () => sendRecording("SAVE_EPISODE"));
+    episodeRetryButton.addEventListener("click", () => sendRecording("RETRY_EPISODE"));
+    episodeDiscardButton.addEventListener("click", () => sendRecording("DISCARD_EPISODE"));
+    engageButton.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      if (!ready || !tracking || emergencyStop) return;
+      clutch = true;
+      engageButton.classList.add("active");
+      send("CLUTCH_PRESSED");
+    });
+    ["pointerup", "pointercancel", "pointerleave"].forEach((name) =>
+      engageButton.addEventListener(name, (event) => { event.preventDefault(); release(); }));
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        haptics.setSuspended(true);
+        tracking = false;
+        ready = false;
+        release("APP_BACKGROUND");
+        engageButton.disabled = true;
+        updateRecordingButtons();
+      }
+    });
+    window.addEventListener("pagehide", () => {
+      haptics.setSuspended(true);
+      tracking = false;
+      release("APP_BACKGROUND");
+    });
+    connect().catch(() => setConnected(false));
+  </script>
+</body>
+</html>

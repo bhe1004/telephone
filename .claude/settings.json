@@ -1,9 +1,0 @@
-{
-  "permissions": {
-    "allow": [
-      "Bash(python -c \"import teleop_algo; from teleop_algo import PhoneTeleopState, TeleopPoseController, TeleopWebServer; import config_loader; config_loader.load_configs\\(\\); print\\('imports OK'\\)\")",
-      "Bash(python -c \"import ast; ast.parse\\(open\\('index.html'\\).read\\(\\).split\\('<script>'\\)[1].split\\('</script>'\\)[0]\\) if False else None; print\\('html edited'\\)\")",
-      "Bash(python -c ' *)"
-    ]
-  }
-}

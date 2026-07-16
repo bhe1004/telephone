@@ -1,0 +1,8 @@
+{
+  "type": "pairing_accepted",
+  "protocol_version": 1,
+  "pairing_session_id": "pair-0123456789abcdef0123456789abcdef",
+  "client_id": "mock-phone",
+  "credential": "credential-0123456789abcdef0123456789abcdef0123456789abcdef",
+  "expires_at": 1783943600.0
+}

@@ -1,0 +1,326 @@
+"""Public Telephone CLI."""
+
+from __future__ import annotations
+
+import argparse
+import secrets
+import signal
+import sys
+import time
+from datetime import datetime
+
+from telephone.cli.common import print_error, wait_for_interrupt
+from telephone.config import RuntimeConfig, load_config
+from telephone.coordinator import Coordinator
+from telephone.dashboard import DashboardServer
+from telephone.diagnostics import run_doctor
+from telephone.errors import TelephoneError
+from telephone.logging_config import configure_logging
+from telephone.runtime_bootstrap import prefer_active_python_environment
+from telephone.version import __version__
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="telephone",
+        description="Phone-first robot teleoperation and LeRobot data collection runtime.",
+    )
+    parser.add_argument("--version", action="version", version=f"telephone {__version__}")
+    parser.add_argument("--verbose", action="store_true", help="Show debug logs and unexpected tracebacks.")
+    subcommands = parser.add_subparsers(dest="command")
+
+    subcommands.add_parser("dashboard", help="Start the localhost PC settings dashboard.")
+    webxr = subcommands.add_parser(
+        "webxr",
+        help="Start LiftCube-v0 with the Galaxy QR/WebXR test client.",
+    )
+    webxr.add_argument(
+        "--no-tunnel",
+        action="store_true",
+        help="Serve locally without Cloudflare HTTPS (PC-only diagnostics).",
+    )
+    webxr.add_argument(
+        "--record",
+        action="store_true",
+        help="Run the Galaxy WebXR Phase 6 LeRobot recording test flow.",
+    )
+    doctor = subcommands.add_parser("doctor", help="Run read-only installation diagnostics.")
+    doctor.add_argument("--json", action="store_true", help="Print a machine-readable support report.")
+    dev = subcommands.add_parser("dev", help="Developer tools not used for normal onboarding.")
+    dev_commands = dev.add_subparsers(dest="dev_command", required=True)
+    replay = dev_commands.add_parser("replay", help="Replay one Telephone LeRobot episode.")
+    replay.add_argument("dataset", help="Path to a Telephone LeRobot dataset directory.")
+    replay.add_argument("--episode", type=int, default=0, help="Zero-based episode index.")
+    replay.add_argument("--no-realtime", action="store_true", help="Replay without 30 Hz wall pacing.")
+    recover = dev_commands.add_parser(
+        "recover",
+        help="Recover Telephone metadata for an already committed LeRobot episode.",
+    )
+    recover.add_argument("dataset", help="Path to a Telephone LeRobot dataset directory.")
+    return parser
+
+
+def _run_coordinator(config: RuntimeConfig) -> int:
+    coordinator = Coordinator(config)
+    try:
+        coordinator.start()
+        print(f"Telephone {__version__} is ready.")
+        print(f"Dashboard: {coordinator.dashboard.url}")
+        print(f"Pairing: {coordinator.pairing_offer().to_uri()}")
+        print("Waiting for the Telephone app. Press Ctrl+C to stop.")
+        wait_for_interrupt()
+    finally:
+        coordinator.stop()
+    return 0
+
+
+def _run_dashboard(config: RuntimeConfig) -> int:
+    status = {
+        "version": __version__,
+        "state": "DASHBOARD_ONLY",
+        "session": {"state": "IDLE", "id": None},
+        "capabilities": {"pairing": False, "teleoperation": False, "recording": False},
+    }
+    dashboard = DashboardServer(
+        host=config.dashboard_host,
+        port=config.dashboard_port,
+        status_provider=lambda: status,
+    )
+    try:
+        dashboard.start()
+        print(f"Telephone dashboard: {dashboard.url}")
+        print("Press Ctrl+C to stop.")
+        wait_for_interrupt()
+    finally:
+        dashboard.stop()
+    return 0
+
+
+def _run_doctor(config: RuntimeConfig, *, as_json: bool) -> int:
+    report = run_doctor(config)
+    print(report.to_json() if as_json else report.to_text())
+    return 1 if report.has_failures else 0
+
+
+def _run_replay(dataset: str, *, episode: int, realtime: bool) -> int:
+    from pathlib import Path
+
+    from telephone.datasets.replay import replay_episode
+
+    result = replay_episode(
+        Path(dataset),
+        episode_index=episode,
+        render_mode="human",
+        realtime=realtime,
+    )
+    print(
+        f"Replayed episode {result.episode_index}: "
+        f"frames={result.frames}, success={result.success}, "
+        f"state_rmse={result.state_rmse:.6g}, "
+        f"state_max_abs_error={result.state_max_abs_error:.6g}, "
+        f"dataset={result.dataset_root}"
+    )
+    return 0
+
+
+def _run_recover(dataset: str) -> int:
+    from pathlib import Path
+
+    from telephone.datasets.lerobot_writer import recover_pending_episode
+
+    recovered = recover_pending_episode(Path(dataset))
+    print("Recovered one pending episode." if recovered else "No pending episode recovery was needed.")
+    return 0
+
+
+def _run_webxr(config: RuntimeConfig, *, no_tunnel: bool, record: bool) -> int:
+    from telephone.cli.qr import print_terminal_qr
+    from telephone.protocol.constants import PROTOCOL_VERSION, SESSION_CONFIG_VERSION
+    from telephone.teleop.runner import TeleopRunnerConfig
+    from telephone.teleop.webxr_session import WebXRTeleopRuntime, WebXRTeleopRuntimeConfig
+    from telephone.transports.cloudflare import CloudflareTunnel
+    from telephone.transports.webxr import WebXRSessionConfig
+
+    token = secrets.token_urlsafe(32)
+    runtime_holder: dict[str, WebXRTeleopRuntime] = {}
+    dataset_name = f"lift_cube_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}"
+
+    def create_webxr_runtime(*, environment, session_id, credential, config):
+        from telephone.datasets.factory import create_session_recorder
+
+        del credential
+        action_config = WebXRTeleopRuntimeConfig().action
+        recording_enabled = config.mode.value == "record"
+
+        def recorder_factory():
+            return create_session_recorder(
+                environment=environment,
+                session_config=config,
+                dataset_root=config_runtime.paths.dataset_root,
+                transport="webxr",
+                action_config=action_config,
+            )
+
+        runtime_config = WebXRTeleopRuntimeConfig(
+            session=WebXRSessionConfig(bind_host="127.0.0.1", bind_port=0),
+            runner=TeleopRunnerConfig(
+                control_rate_hz=(
+                    30.0 if recording_enabled else config_runtime.teleop_control_rate_hz
+                )
+            ),
+            action=action_config,
+        )
+        runtime = WebXRTeleopRuntime(
+            environment=environment,
+            session_id=session_id,
+            access_token=token,
+            haptics_enabled=config.haptics_enabled,
+            recorder_factory=recorder_factory if recording_enabled else None,
+            require_camera_configuration=True,
+            camera_preview_enabled=True,
+            gui_on_main_thread=True,
+            config=runtime_config,
+        )
+        runtime_holder["active"] = runtime
+        return runtime
+
+    config_runtime = config
+    coordinator = Coordinator(
+        config,
+        session_runtime_factory=create_webxr_runtime,
+        catalog_transports=("webxr",),
+        environment_render_mode="human",
+    )
+    tunnel: CloudflareTunnel | None = None
+    coordinator.start()
+    try:
+        offer = coordinator.pairing_offer()
+        credential = coordinator.pair_app(
+            pairing_session_id=offer.pairing_session_id,
+            secret=offer.secret,
+            client_id="galaxy-webxr-test-client",
+        )
+        catalog = coordinator.runtime_catalog(credential.token)
+        if not catalog["compatible_pairs"]:
+            raise RuntimeError("Telephone catalog has no environment/robot pair.")
+        selected = catalog["compatible_pairs"][0]
+        request = {
+            "type": "start_session",
+            "protocol_version": PROTOCOL_VERSION,
+            "session_config_version": SESSION_CONFIG_VERSION,
+            "request_id": "webxr-test-session",
+            "environment": selected["environment"],
+            "robot": selected["robot"],
+            "mode": "record" if record else "teleop",
+            "haptics_enabled": True,
+            "observations": ["state"],
+        }
+        if record:
+            request.update(
+                {
+                    "task": "Lift the cube from the table.",
+                    "episodes": 20,
+                    "dataset_profile": "default",
+                    "dataset_name": dataset_name,
+                }
+            )
+        started = coordinator.start_app_session(
+            credential.token,
+            request,
+        )
+        runtime = runtime_holder["active"]
+        local_url = runtime.session.authorized_local_url
+        if no_tunnel:
+            phone_url = local_url
+            print("Local diagnostic URL (ordinary HTTP is not a Galaxy WebXR secure context):")
+        else:
+            host, port = runtime.session.bound_address
+            tunnel = CloudflareTunnel(f"http://{host}:{port}")
+            tunnel.start()
+            public_url = tunnel.wait_for_url()
+            phone_url = runtime.session.authorized_url(public_url)
+        print_terminal_qr(phone_url, label="the Galaxy Camera app")
+        print(f"Environment: {started.environment} + {started.robot}")
+        if record:
+            print(f"LeRobot dataset: {config.paths.dataset_root / dataset_name}")
+            print("Recording: 30 Hz active-time frames, 20 target episodes")
+        print("MuJoCo starts after PC camera setup and uses the same Telephone runner.")
+        print("Press Ctrl+C, or tap 'End session' on the phone, to stop and save.")
+        try:
+            while True:
+                runtime.process_gui_events()
+                runtime.raise_worker_error()
+                if runtime.stop_requested():
+                    print("End session requested from the phone.")
+                    break
+                time.sleep(1.0 / 60.0)
+        except KeyboardInterrupt:
+            pass
+    finally:
+        if tunnel is not None:
+            tunnel.stop()
+        # Dataset finalization writes the parquet footers; interrupting it
+        # (a second Ctrl+C, closing the terminal) leaves both the frame data
+        # and episode metadata unreadable, losing the whole session. Ignore
+        # SIGINT while the coordinator stops so finalization always completes.
+        if record:
+            print(
+                "Finalizing dataset (writing parquet footers)… please wait. "
+                "Do NOT press Ctrl+C again or close the terminal."
+            )
+        previous_sigint = signal.getsignal(signal.SIGINT)
+        try:
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+        except ValueError:
+            # signal handlers only install on the main thread; skip if not.
+            previous_sigint = None
+        try:
+            coordinator.stop()
+        finally:
+            if previous_sigint is not None:
+                signal.signal(signal.SIGINT, previous_sigint)
+        if record:
+            print("Dataset finalized.")
+    return 0
+
+
+def dispatch(args: argparse.Namespace, config: RuntimeConfig) -> int:
+    if args.command == "doctor":
+        return _run_doctor(config, as_json=args.json)
+    if args.command == "dashboard":
+        return _run_dashboard(config)
+    if args.command == "webxr":
+        return _run_webxr(config, no_tunnel=args.no_tunnel, record=args.record)
+    if args.command == "dev" and args.dev_command == "replay":
+        return _run_replay(args.dataset, episode=args.episode, realtime=not args.no_realtime)
+    if args.command == "dev" and args.dev_command == "recover":
+        return _run_recover(args.dataset)
+    return _run_coordinator(config)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        if args.command != "doctor":
+            prefer_active_python_environment()
+        config = load_config()
+        configure_logging(config.log_level, verbose=args.verbose)
+        return dispatch(args, config)
+    except TelephoneError as error:
+        if args.verbose:
+            raise
+        print_error(error)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+    except Exception as error:
+        if args.verbose:
+            raise
+        print(f"Unexpected error: {error}", file=sys.stderr)
+        print("Run again with --verbose for the traceback.", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

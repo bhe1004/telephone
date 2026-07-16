@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://telephone.dev/contracts/v1/start_session.schema.json",
+  "title": "Telephone start session request",
+  "type": "object",
+  "required": [
+    "type",
+    "protocol_version",
+    "session_config_version",
+    "request_id",
+    "environment",
+    "robot",
+    "mode",
+    "haptics_enabled"
+  ],
+  "properties": {
+    "type": {"const": "start_session"},
+    "protocol_version": {"const": 1},
+    "session_config_version": {"const": 1},
+    "request_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "environment": {"type": "string", "minLength": 1},
+    "robot": {"type": "string", "minLength": 1},
+    "mode": {"enum": ["teleop", "record"]},
+    "haptics_enabled": {"type": "boolean"},
+    "observations": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "task": {"type": "string", "minLength": 1, "maxLength": 512},
+    "episodes": {"type": "integer", "minimum": 1, "maximum": 100000},
+    "dataset_profile": {"type": "string", "minLength": 1},
+    "dataset_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"mode": {"const": "record"}}, "required": ["mode"]},
+      "then": {
+        "required": ["task", "episodes", "dataset_profile", "dataset_name"]
+      }
+    },
+    {
+      "if": {"properties": {"mode": {"const": "teleop"}}, "required": ["mode"]},
+      "then": {
+        "not": {
+          "anyOf": [
+            {"required": ["task"]},
+            {"required": ["episodes"]},
+            {"required": ["dataset_profile"]},
+            {"required": ["dataset_name"]}
+          ]
+        }
+      }
+    }
+  ],
+  "additionalProperties": false
+}

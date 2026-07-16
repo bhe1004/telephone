@@ -1,0 +1,11 @@
+{
+  "type": "start_session",
+  "protocol_version": 1,
+  "session_config_version": 1,
+  "request_id": "request-teleop-observations-invalid",
+  "environment": "LiftCube-v0",
+  "robot": "Franka-v0",
+  "mode": "teleop",
+  "haptics_enabled": false,
+  "observations": ["state", "state"]
+}

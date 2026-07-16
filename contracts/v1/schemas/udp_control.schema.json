@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://telephone.dev/contracts/v1/udp_control.schema.json",
+  "title": "Telephone authenticated UDP control datagram",
+  "type": "object",
+  "required": [
+    "type", "protocol_version", "packet_seq", "pose_seq",
+    "source_timestamp_ns", "session_id", "session_active", "clutch",
+    "emergency_stop", "position_m", "orientation_xyzw", "gripper",
+    "tracking_state", "event", "auth_tag"
+  ],
+  "properties": {
+    "type": {"const": "udp_control"},
+    "protocol_version": {"const": 1},
+    "packet_seq": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
+    "pose_seq": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
+    "source_timestamp_ns": {
+      "oneOf": [
+        {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
+        {"type": "null"}
+      ]
+    },
+    "session_id": {"type": "string", "minLength": 16, "maxLength": 256},
+    "session_active": {"type": "boolean"},
+    "clutch": {"type": "boolean"},
+    "emergency_stop": {"type": "boolean"},
+    "position_m": {
+      "type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3
+    },
+    "orientation_xyzw": {
+      "type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4
+    },
+    "gripper": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+    "tracking_state": {
+      "enum": [
+        "TRACKING", "PAUSED", "STOPPED", "ERROR",
+        "ARCORE_UNSUPPORTED", "CAMERA_PERMISSION_REQUIRED"
+      ]
+    },
+    "event": {
+      "enum": [
+        "POSE", "SESSION_STARTED", "SESSION_STOPPED", "CLUTCH_PRESSED",
+        "CLUTCH_RELEASED", "GRIPPER_CHANGED", "ORIGIN_RESET",
+        "TRACKING_LOST", "EMERGENCY_STOP", "APP_BACKGROUND"
+      ]
+    },
+    "auth_tag": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"event": {"const": "SESSION_STARTED"}}},
+      "then": {
+        "properties": {
+          "source_timestamp_ns": {
+            "type": "integer", "minimum": 0, "maximum": 9223372036854775807
+          }
+        }
+      }
+    }
+  ],
+  "additionalProperties": false
+}

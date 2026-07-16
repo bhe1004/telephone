@@ -1,0 +1,549 @@
+"""Paced bridge between a latest-value teleop session and an environment."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from queue import SimpleQueue
+from threading import Event, RLock, Thread, current_thread
+from typing import Any, Protocol
+
+import numpy as np
+
+from telephone.datasets.commands import RecordingCommand, RecordingCommandRequest
+from telephone.datasets.recorder import ActiveTimeRecorder
+from telephone.errors import RecordingError, TransportError
+from telephone.haptics.detector import RobotContactDetector
+from telephone.haptics.mapper import HapticCommand, HapticMapper
+from telephone.haptics.state import ContactForces, RobotContactState
+from telephone.protocol.haptic import HapticState
+from telephone.protocol.snapshot import TrackingState
+from telephone.teleop.action_adapter import PhoneActionAdapter
+from telephone.teleop.safety import SafetyState
+from telephone.transports.base import TeleopSession
+
+
+class RunnerEnvironment(Protocol):
+    def step(self, action: Any) -> tuple[dict, float, bool, bool, dict[str, Any]]: ...
+
+    def zero_action(self): ...
+
+    def get_ee_pose(self): ...
+
+    def get_contact_forces(self) -> ContactForces: ...
+
+    def render(self): ...
+
+    def prepare_for_thread_transfer(self) -> None: ...
+
+    def release_thread_resources(self) -> None: ...
+
+
+@dataclass(frozen=True)
+class TeleopRunnerConfig:
+    control_rate_hz: float = 30.0
+    recording_max_consecutive_overruns: int = 5
+
+    def __post_init__(self) -> None:
+        if self.control_rate_hz <= 0:
+            raise ValueError("control_rate_hz must be positive.")
+        if (
+            isinstance(self.recording_max_consecutive_overruns, bool)
+            or not isinstance(self.recording_max_consecutive_overruns, int)
+            or self.recording_max_consecutive_overruns <= 0
+        ):
+            raise ValueError("recording_max_consecutive_overruns must be a positive integer.")
+
+
+@dataclass(frozen=True)
+class TeleopRunnerMetrics:
+    running: bool
+    steps: int
+    pose_applied_steps: int
+    overruns: int
+    last_step_duration_s: float | None
+    last_action: tuple[float, ...] | None
+    last_ee_position: tuple[float, ...] | None
+    safety_state: str
+    safety_reason: str
+    packet_age_s: float | None
+    exit_reason: str | None
+    worker_error_type: str | None
+    haptic_mode: str
+    haptic_intensity: float
+    body_contact_force_n: float
+    grasp_contact_force_n: float
+    haptic_messages_sent: int
+    recording_state: str | None
+    recording_frames: int
+    recording_completed_episodes: int
+    recording_target_episodes: int
+    recording_segment_index: int
+    recording_success: bool
+    recording_error: str | None
+
+
+class TeleopRunner:
+    def __init__(
+        self,
+        *,
+        environment: RunnerEnvironment,
+        session: TeleopSession,
+        adapter: PhoneActionAdapter | None = None,
+        config: TeleopRunnerConfig | None = None,
+        haptics_enabled: bool = False,
+        contact_detector: RobotContactDetector | None = None,
+        haptic_mapper: HapticMapper | None = None,
+        recorder: ActiveTimeRecorder | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.environment = environment
+        self.session = session
+        self.adapter = PhoneActionAdapter() if adapter is None else adapter
+        self.config = TeleopRunnerConfig() if config is None else config
+        self.haptics_enabled = bool(haptics_enabled)
+        self.contact_detector = RobotContactDetector() if contact_detector is None else contact_detector
+        self.haptic_mapper = HapticMapper() if haptic_mapper is None else haptic_mapper
+        self.recorder = recorder
+        if self.recorder is not None and self.config.control_rate_hz != 30.0:
+            raise ValueError("Record mode requires a 30 Hz runner.")
+        self._clock = clock
+        self._lock = RLock()
+        self._stop_event = Event()
+        self._thread: Thread | None = None
+        self._worker_error: BaseException | None = None
+        self._steps = 0
+        self._pose_applied_steps = 0
+        self._overruns = 0
+        self._last_step_duration_s: float | None = None
+        self._last_action: tuple[float, ...] | None = None
+        self._last_ee_position: tuple[float, ...] | None = None
+        self._exit_reason: str | None = None
+        self._haptic_feedback_allowed = False
+        self._haptic_mode = "NONE"
+        self._haptic_intensity = 0.0
+        self._body_contact_force_n = 0.0
+        self._grasp_contact_force_n = 0.0
+        self._haptic_messages_sent = 0
+        self._recording_commands: SimpleQueue[RecordingCommandRequest] = SimpleQueue()
+        self._recording_error: str | None = None
+        self._last_recording_status: tuple[Any, ...] | None = None
+        self._recording_command_results: dict[tuple[str, int], tuple[bool, str | None]] = {}
+        self._recording_consecutive_overruns = 0
+
+    @property
+    def running(self) -> bool:
+        with self._lock:
+            return self._thread is not None and self._thread.is_alive()
+
+    def start(self) -> None:
+        with self._lock:
+            if self._thread is not None:
+                return
+            self.environment.prepare_for_thread_transfer()
+            self.session.start()
+            self.adapter.reset(self.environment)
+            self.contact_detector.reset()
+            self.haptic_mapper.reset()
+            self._haptic_feedback_allowed = False
+            self._haptic_mode = "NONE"
+            self._haptic_intensity = 0.0
+            self._body_contact_force_n = 0.0
+            self._grasp_contact_force_n = 0.0
+            self._haptic_messages_sent = 0
+            self._recording_error = None
+            self._last_recording_status = None
+            self._recording_command_results.clear()
+            self._recording_consecutive_overruns = 0
+            self._stop_event.clear()
+            self._worker_error = None
+            self._exit_reason = None
+            thread = Thread(target=self._run, name="telephone-teleop-runner", daemon=True)
+            self._thread = thread
+            thread.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        session_error: BaseException | None = None
+        try:
+            self._send_final_none()
+            self.session.stop()
+        except BaseException as error:
+            session_error = error
+        with self._lock:
+            thread = self._thread
+            self._thread = None
+        if thread is not None and thread is not current_thread():
+            thread.join(timeout=3.0)
+            if thread.is_alive():
+                raise TransportError("Teleoperation runner did not stop within 3 seconds.")
+        elif thread is None and self.recorder is not None:
+            self.recorder.close()
+        if session_error is not None:
+            raise TransportError("Teleoperation session cleanup failed.") from session_error
+
+    def clear_emergency_stop(self) -> None:
+        self.session.clear_emergency_stop()
+        self.adapter.clear_emergency_stop()
+
+    def submit_recording_command(self, command: RecordingCommand | str) -> None:
+        if self.recorder is None:
+            raise RecordingError("The active session is not in Record mode.")
+        self._recording_commands.put(RecordingCommandRequest(command=RecordingCommand(command)))
+
+    def raise_worker_error(self) -> None:
+        self.session.raise_worker_error()
+        with self._lock:
+            error = self._worker_error
+        if error is not None:
+            raise TransportError("Teleoperation runner worker failed.") from error
+
+    def metrics(self) -> TeleopRunnerMetrics:
+        packet_age = getattr(self.session, "packet_age_s", lambda: None)()
+        recording = None if self.recorder is None else self.recorder.metrics()
+        with self._lock:
+            return TeleopRunnerMetrics(
+                running=self._thread is not None and self._thread.is_alive(),
+                steps=self._steps,
+                pose_applied_steps=self._pose_applied_steps,
+                overruns=self._overruns,
+                last_step_duration_s=self._last_step_duration_s,
+                last_action=self._last_action,
+                last_ee_position=self._last_ee_position,
+                safety_state=self.adapter.state.value,
+                safety_reason=self.adapter.reason,
+                packet_age_s=packet_age,
+                exit_reason=self._exit_reason,
+                worker_error_type=(None if self._worker_error is None else type(self._worker_error).__name__),
+                haptic_mode=self._haptic_mode,
+                haptic_intensity=self._haptic_intensity,
+                body_contact_force_n=self._body_contact_force_n,
+                grasp_contact_force_n=self._grasp_contact_force_n,
+                haptic_messages_sent=self._haptic_messages_sent,
+                recording_state=None if recording is None else recording.state.value,
+                recording_frames=0 if recording is None else recording.frames,
+                recording_completed_episodes=(
+                    0 if recording is None else recording.completed_episodes
+                ),
+                recording_target_episodes=0 if recording is None else recording.target_episodes,
+                recording_segment_index=-1 if recording is None else recording.segment_index,
+                recording_success=False if recording is None else recording.success,
+                recording_error=self._recording_error,
+            )
+
+    def _run(self) -> None:
+        period = 1.0 / self.config.control_rate_hz
+        deadline = self._clock()
+        try:
+            while not self._stop_event.is_set():
+                started = self._clock()
+                self.session.raise_worker_error()
+                self._ingest_transport_recording_commands()
+                self._apply_recording_commands()
+                snapshot = self.session.latest_command()
+                action = self.adapter.action(
+                    snapshot,
+                    self.environment,
+                    timed_out=self.session.is_timed_out(),
+                )
+                if self.recorder is None:
+                    _, _, terminated, truncated, _ = self.environment.step(action)
+                    physics_advanced = True
+                else:
+                    try:
+                        recording_step = self.recorder.process(
+                            snapshot,
+                            action,
+                            control_active=self.adapter.state is SafetyState.CONTROLLING,
+                            control_safe=self.adapter.state
+                            in {SafetyState.READY, SafetyState.CONTROLLING},
+                            control_timestamp_ns=time.monotonic_ns(),
+                        )
+                    except RecordingError as error:
+                        self._recording_error = error.message
+                        terminated = False
+                        truncated = False
+                        physics_advanced = False
+                    else:
+                        terminated = recording_step.terminated
+                        truncated = recording_step.truncated
+                        physics_advanced = recording_step.stepped
+                    self._publish_recording_status()
+                if self.haptics_enabled and physics_advanced:
+                    self._update_haptics(snapshot, action, now=self._clock())
+                elif self.haptics_enabled:
+                    self._suspend_haptics(now=self._clock())
+                self.environment.render()
+                ee_pose = self.environment.get_ee_pose()
+                finished = self._clock()
+                step_duration = finished - started
+                if self.recorder is not None and physics_advanced:
+                    if step_duration > period:
+                        self._recording_consecutive_overruns += 1
+                    else:
+                        self._recording_consecutive_overruns = 0
+                    if (
+                        self._recording_consecutive_overruns
+                        >= self.config.recording_max_consecutive_overruns
+                    ):
+                        self._recording_error = (
+                            "Recording could not sustain 30 Hz for "
+                            f"{self._recording_consecutive_overruns} consecutive frames "
+                            f"(last frame {step_duration * 1000.0:.1f} ms). "
+                            "Use hardware-accelerated MuJoCo rendering or reduce scene render cost."
+                        )
+                        try:
+                            self.recorder.fail_episode(self._recording_error)
+                        except RecordingError as error:
+                            self._recording_error = error.message
+                        self._publish_recording_status(force=True)
+                        physics_advanced = False
+                        self._recording_consecutive_overruns = 0
+                elif self.recorder is not None:
+                    self._recording_consecutive_overruns = 0
+                with self._lock:
+                    self._steps += 1
+                    if self.adapter.last_decision is not None and self.adapter.last_decision.pose_applied:
+                        self._pose_applied_steps += 1
+                    self._last_step_duration_s = step_duration
+                    if physics_advanced:
+                        self._last_action = tuple(
+                            float(value) for value in np.asarray(action).reshape(-1)
+                        )
+                    self._last_ee_position = tuple(
+                        float(value) for value in np.asarray(ee_pose["position"]).reshape(-1)
+                    )
+                if terminated or truncated:
+                    with self._lock:
+                        self._exit_reason = (
+                            "environment_terminated" if terminated else "environment_truncated"
+                        )
+                    return
+                deadline += period
+                remaining = deadline - self._clock()
+                if remaining > 0:
+                    self._stop_event.wait(remaining)
+                else:
+                    with self._lock:
+                        self._overruns += 1
+                    deadline = self._clock()
+        except BaseException as error:
+            with self._lock:
+                self._worker_error = error
+                self._exit_reason = "worker_error"
+            self._stop_event.set()
+        finally:
+            cleanup_error: BaseException | None = None
+            try:
+                if self.recorder is not None:
+                    self.recorder.close()
+            except BaseException as error:
+                cleanup_error = error
+            try:
+                self.environment.release_thread_resources()
+            except BaseException as error:
+                if cleanup_error is None:
+                    cleanup_error = error
+            if cleanup_error is not None:
+                with self._lock:
+                    if self._worker_error is None:
+                        self._worker_error = cleanup_error
+                        self._exit_reason = "resource_cleanup_error"
+            with self._lock:
+                if self._exit_reason is None:
+                    self._exit_reason = "stopped"
+
+    def _ingest_transport_recording_commands(self) -> None:
+        drain = getattr(self.session, "drain_recording_commands", None)
+        if drain is None:
+            return
+        for command in drain():
+            if isinstance(command, RecordingCommandRequest):
+                self._recording_commands.put(command)
+            else:
+                self._recording_commands.put(
+                    RecordingCommandRequest(command=RecordingCommand(command))
+                )
+
+    def _apply_recording_commands(self) -> None:
+        if self.recorder is None:
+            return
+        while not self._recording_commands.empty():
+            request = self._recording_commands.get()
+            command = request.command
+            accepted = True
+            command_key = (
+                None
+                if request.client_id is None or request.command_seq is None
+                else (request.client_id, request.command_seq)
+            )
+            try:
+                if request.duplicate:
+                    if command_key is not None and command_key in self._recording_command_results:
+                        accepted, self._recording_error = self._recording_command_results[command_key]
+                else:
+                    if command is RecordingCommand.START_EPISODE:
+                        self.recorder.begin_episode()
+                        self.adapter.reset(self.environment)
+                        self.contact_detector.reset()
+                        self.haptic_mapper.reset()
+                    elif command is RecordingCommand.FINISH_EPISODE:
+                        self.recorder.finish_episode()
+                    elif command is RecordingCommand.SAVE_EPISODE:
+                        self.recorder.save_episode()
+                    elif command is RecordingCommand.RETRY_EPISODE:
+                        self.recorder.retry_episode()
+                        self.adapter.reset(self.environment)
+                        self.contact_detector.reset()
+                        self.haptic_mapper.reset()
+                    elif command is RecordingCommand.DISCARD_EPISODE:
+                        self.recorder.discard_episode()
+                    self._recording_error = None
+            except RecordingError as error:
+                accepted = False
+                self._recording_error = error.message
+            if not request.duplicate and command_key is not None:
+                self._recording_command_results[command_key] = (
+                    accepted,
+                    self._recording_error,
+                )
+            self._publish_recording_status(
+                force=True,
+                command_request=request,
+                command_accepted=accepted,
+            )
+
+    def _publish_recording_status(
+        self,
+        *,
+        force: bool = False,
+        command_request: RecordingCommandRequest | None = None,
+        command_accepted: bool | None = None,
+    ) -> None:
+        if self.recorder is None:
+            return
+        recording = self.recorder.metrics()
+        status = (
+            recording.state.value,
+            recording.episode_index,
+            recording.completed_episodes,
+            recording.frames,
+            recording.segment_index,
+            recording.success,
+            self._recording_error,
+        )
+        if not force and status == self._last_recording_status:
+            return
+        self._last_recording_status = status
+        send = getattr(self.session, "send_recording_status", None)
+        if send is not None:
+            payload = {
+                "type": "recording_status",
+                "state": recording.state.value,
+                "episode_index": recording.episode_index,
+                "completed_episodes": recording.completed_episodes,
+                "target_episodes": recording.target_episodes,
+                "frames": recording.frames,
+                "segment_index": recording.segment_index,
+                "success": recording.success,
+                "error": self._recording_error,
+            }
+            if command_request is not None and command_request.client_id is not None:
+                payload["command_ack"] = {
+                    "command": command_request.command.value,
+                    "command_client_id": command_request.client_id,
+                    "command_seq": command_request.command_seq,
+                    "accepted": bool(command_accepted),
+                }
+            send(payload)
+
+    def _send_final_none(self) -> None:
+        session_id = getattr(self.session, "session_id", None)
+        if not isinstance(session_id, str):
+            return
+        state = HapticState(
+            session_id=session_id,
+            feedback_seq=self.session.next_feedback_sequence(),
+            source_timestamp_ns=time.monotonic_ns(),
+            mode="NONE",
+            intensity=0.0,
+            ttl_ms=100,
+        )
+        self.session.send_haptic(state)
+
+    def _suspend_haptics(self, *, now: float) -> None:
+        if not self._haptic_feedback_allowed and self._haptic_mode == "NONE":
+            return
+        self.contact_detector.reset()
+        command = self.haptic_mapper.update(
+            RobotContactState(body_collision=False, grasp_hold=False),
+            now=now,
+        )
+        self._haptic_feedback_allowed = False
+        self._body_contact_force_n = 0.0
+        self._grasp_contact_force_n = 0.0
+        if command is None:
+            return
+        state = HapticState(
+            session_id=self.session.session_id,
+            feedback_seq=self.session.next_feedback_sequence(),
+            source_timestamp_ns=time.monotonic_ns(),
+            mode=command.mode,
+            intensity=command.intensity,
+            ttl_ms=command.ttl_ms,
+        )
+        self.session.send_haptic(state)
+        with self._lock:
+            self._haptic_mode = command.mode
+            self._haptic_intensity = command.intensity
+            self._haptic_messages_sent += 1
+
+    def _update_haptics(self, snapshot: Any, action: Any, *, now: float) -> None:
+        feedback_allowed = bool(
+            snapshot is not None
+            and snapshot.session_active
+            and snapshot.tracking_state is TrackingState.TRACKING
+            and not self.session.is_timed_out()
+        )
+        command: HapticCommand | None
+        if not feedback_allowed:
+            if not self._haptic_feedback_allowed:
+                return
+            self.contact_detector.reset()
+            contact = RobotContactState(body_collision=False, grasp_hold=False)
+            command = self.haptic_mapper.update(contact, now=now)
+        else:
+            forces = self.environment.get_contact_forces()
+            contact = self.contact_detector.update(
+                forces,
+                gripper_command=float(np.asarray(action).reshape(-1)[6]),
+                now=now,
+            )
+            command = self.haptic_mapper.update(contact, now=now)
+        self._haptic_feedback_allowed = feedback_allowed
+        with self._lock:
+            self._body_contact_force_n = contact.body_force_n
+            self._grasp_contact_force_n = contact.grasp_force_n
+        if command is None:
+            return
+        state = HapticState(
+            session_id=self.session.session_id,
+            feedback_seq=self.session.next_feedback_sequence(),
+            source_timestamp_ns=time.monotonic_ns(),
+            mode=command.mode,
+            intensity=command.intensity,
+            ttl_ms=command.ttl_ms,
+        )
+        self.session.send_haptic(state)
+        with self._lock:
+            self._haptic_mode = command.mode
+            self._haptic_intensity = command.intensity
+            self._haptic_messages_sent += 1
+
+    def __enter__(self) -> TeleopRunner:
+        self.start()
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback) -> None:
+        self.stop()

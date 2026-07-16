@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Telephone</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+    body { max-width: 760px; margin: 0 auto; padding: 48px 24px; background: #101418; color: #edf3f7; }
+    main { border: 1px solid #2d3942; border-radius: 18px; padding: 28px; background: #172027; }
+    h1 { margin-top: 0; letter-spacing: -0.03em; }
+    .status { display: inline-block; padding: 6px 12px; border-radius: 999px; background: #173d2b; color: #8ff0b5; }
+    dl { display: grid; grid-template-columns: max-content 1fr; gap: 12px 18px; margin-top: 28px; }
+    dt { color: #9fb0bc; }
+    dd { margin: 0; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+    .note { margin-top: 28px; color: #9fb0bc; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Telephone</h1>
+    <p class="status" id="runtime-state">Connecting</p>
+    <dl>
+      <dt>Version</dt><dd id="version">-</dd>
+      <dt>Pairing</dt><dd id="pairing">-</dd>
+      <dt>Session</dt><dd id="session">-</dd>
+      <dt>Haptic</dt><dd id="haptic">-</dd>
+      <dt>Robot collision force</dt><dd id="body-force">-</dd>
+      <dt>Grasp force</dt><dd id="grasp-force">-</dd>
+      <dt>Dashboard</dt><dd>localhost only</dd>
+    </dl>
+    <p class="note">Pairing secrets and app credentials are intentionally never shown on this localhost status page.</p>
+  </main>
+  <script>
+    async function refresh() {
+      try {
+        const response = await fetch('/api/status', {cache: 'no-store'});
+        const status = await response.json();
+        document.getElementById('runtime-state').textContent = status.state;
+        document.getElementById('version').textContent = status.version;
+        document.getElementById('pairing').textContent = status.pairing?.state ?? 'UNAVAILABLE';
+        document.getElementById('session').textContent = status.session.state;
+        const runner = status.active_session?.teleop?.runner;
+        document.getElementById('haptic').textContent = runner
+          ? `${runner.haptic_mode} (${Number(runner.haptic_intensity).toFixed(2)})`
+          : '-';
+        document.getElementById('body-force').textContent = runner
+          ? `${Number(runner.body_contact_force_n).toFixed(2)} N`
+          : '-';
+        document.getElementById('grasp-force').textContent = runner
+          ? `${Number(runner.grasp_contact_force_n).toFixed(2)} N`
+          : '-';
+      } catch (_) {
+        document.getElementById('runtime-state').textContent = 'DISCONNECTED';
+      }
+    }
+    refresh();
+    setInterval(refresh, 1000);
+  </script>
+</body>
+</html>
