@@ -414,6 +414,9 @@
       const canvas = document.createElement("canvas");
       gl = canvas.getContext("webgl", { xrCompatible: true });
       await gl.makeXRCompatible();
+      // Cover the AR camera passthrough with the page background. ARCore still
+      // uses the camera for tracking; it is only no longer shown behind the UI.
+      gl.clearColor(13 / 255, 17 / 255, 23 / 255, 1);
       xrSession.updateRenderState({ baseLayer: new XRWebGLLayer(xrSession, gl) });
       try { referenceSpace = await xrSession.requestReferenceSpace("local"); }
       catch (_) { referenceSpace = await xrSession.requestReferenceSpace("viewer"); }
