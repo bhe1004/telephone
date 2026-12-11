@@ -20,7 +20,14 @@ _PINOCCHIO_MODULE: Any | None = None
 
 
 class MujocoKinematics:
-    """Damped least-squares pose IK using the active MuJoCo model."""
+    """Damped least-squares pose IK using the active MuJoCo model.
+
+    Works for any joint count. An arm with fewer than six joints cannot reach
+    every tool orientation, so its orientation rows are down-weighted
+    (``robot.ik_orientation_weight``) and a solve counts as converged once the
+    position is reached and the remaining orientation error stops shrinking:
+    the best orientation the arm can take there.
+    """
 
     def __init__(
         self,
@@ -34,6 +41,7 @@ class MujocoKinematics:
         posture_gain: float = 0.04,
         limit_margin_rad: float = 0.15,
         limit_gain: float = 0.5,
+        stall_step_rad: float = 1e-4,
     ) -> None:
         import mujoco
 
@@ -47,27 +55,28 @@ class MujocoKinematics:
         self.damping = float(damping)
         self.step_size = float(step_size)
         self.posture_gain = float(posture_gain)
+        self.stall_step_rad = float(stall_step_rad)
         self._scratch = mujoco.MjData(robot.model)
 
     def solve_pose(
         self,
-        configuration_seed: np.ndarray,
+        joint_seed: np.ndarray,
         target_position: np.ndarray,
         target_rotation: np.ndarray,
     ) -> tuple[np.ndarray, dict[str, float | bool | int | str]]:
         import mujoco
 
-        configuration = np.asarray(configuration_seed, dtype=np.float64)
-        if configuration.shape != (9,):
-            raise ValueError(f"Robot configuration must have shape (9,), got {configuration.shape}.")
-        q = configuration[:7].copy()
+        dof = self.robot.dof
+        q = np.asarray(joint_seed, dtype=np.float64).copy()
+        if q.shape != (dof,):
+            raise ValueError(f"Joint seed must have shape ({dof},), got {q.shape}.")
         lower, upper = self.robot.arm_joint_limits
+        home = np.asarray(self.robot.home_q, dtype=np.float64)
         target_position = np.asarray(target_position, dtype=np.float64)
         target_rotation = np.asarray(target_rotation, dtype=np.float64)
+        full_pose = self.robot.full_pose
         self._scratch.qpos[:] = self.robot.data.qpos
         self._scratch.qvel[:] = 0.0
-        jacobian_position = np.zeros((3, self.robot.model.nv), dtype=np.float64)
-        jacobian_rotation = np.zeros((3, self.robot.model.nv), dtype=np.float64)
         converged = False
         position_error_norm = float("inf")
         orientation_error_norm = float("inf")
@@ -77,41 +86,49 @@ class MujocoKinematics:
             iterations += 1
             self._scratch.qpos[self.robot.arm_qpos_indices] = q
             mujoco.mj_fwdPosition(self.robot.model, self._scratch)
-            position = self._scratch.xpos[self.robot.ee_body_id]
-            rotation = self._scratch.xmat[self.robot.ee_body_id].reshape(3, 3)
+            position, rotation = self.robot.ee_pose_in(self._scratch)
             position_error = target_position - position
             orientation_error = rotation_matrix_to_vector(target_rotation @ rotation.T)
             position_error_norm = float(np.linalg.norm(position_error))
             orientation_error_norm = float(np.linalg.norm(orientation_error))
-            if (
-                position_error_norm <= self.position_tolerance_m
-                and orientation_error_norm <= self.orientation_tolerance_rad
-            ):
+            position_reached = position_error_norm <= self.position_tolerance_m
+            if position_reached and orientation_error_norm <= self.orientation_tolerance_rad:
                 converged = True
                 break
 
-            mujoco.mj_jacBody(
-                self.robot.model,
-                self._scratch,
-                jacobian_position,
-                jacobian_rotation,
-                self.robot.ee_body_id,
-            )
-            jacobian = np.vstack(
-                (
-                    jacobian_position[:, self.robot.arm_dof_indices],
-                    jacobian_rotation[:, self.robot.arm_dof_indices],
-                )
-            )
-            error = np.concatenate((position_error, orientation_error))
-            regularized = jacobian @ jacobian.T + self.damping * np.eye(6)
-            pseudo_inverse = jacobian.T @ np.linalg.solve(regularized, np.eye(6))
-            joint_delta = pseudo_inverse @ error
-            nullspace = np.eye(7) - pseudo_inverse @ jacobian
-            secondary = self.posture_gain * (FRANKA_HOME_Q - q) + self._limit_repulsion(q, lower, upper)
-            joint_delta += nullspace @ secondary
-            q += self.step_size * joint_delta
+            jacobian = self.robot.ee_jacobian(self._scratch)
+            if full_pose:
+                error = np.concatenate((position_error, orientation_error))
+                regularized = jacobian @ jacobian.T + self.damping * np.eye(6)
+                pseudo_inverse = jacobian.T @ np.linalg.solve(regularized, np.eye(6))
+                joint_delta = pseudo_inverse @ error
+                if dof > 6:
+                    # Only a redundant arm has a nullspace to hold its posture in;
+                    # on six joints the term would leak into the tool pose.
+                    nullspace = np.eye(dof) - pseudo_inverse @ jacobian
+                    secondary = self.posture_gain * (home - q) + self._limit_repulsion(q, lower, upper)
+                    joint_delta += nullspace @ secondary
+            else:
+                joint_delta = self._position_first_step(jacobian, position_error, orientation_error)
+            step = self.step_size * joint_delta
+            q += step
             q = np.clip(q, lower, upper)
+            if not full_pose and position_reached and float(np.max(np.abs(step))) < self.stall_step_rad:
+                # Nothing left to gain: the orientation error is what the arm lacks.
+                converged = True
+                break
+
+        if not full_pose and not converged:
+            # Orientation is best effort on such an arm: reaching the position is
+            # what makes the target usable.
+            self._scratch.qpos[self.robot.arm_qpos_indices] = q
+            mujoco.mj_fwdPosition(self.robot.model, self._scratch)
+            position, rotation = self.robot.ee_pose_in(self._scratch)
+            position_error_norm = float(np.linalg.norm(target_position - position))
+            orientation_error_norm = float(
+                np.linalg.norm(rotation_matrix_to_vector(target_rotation @ rotation.T))
+            )
+            converged = position_error_norm <= self.position_tolerance_m
 
         return q, {
             "ik_backend": "mujoco",
@@ -120,6 +137,44 @@ class MujocoKinematics:
             "ik_position_error_m": position_error_norm,
             "ik_orientation_error_rad": orientation_error_norm,
         }
+
+    def _position_first_step(
+        self,
+        jacobian: np.ndarray,
+        position_error: np.ndarray,
+        orientation_error: np.ndarray,
+    ) -> np.ndarray:
+        """Task-priority step for an arm that cannot reach every orientation.
+
+        Position is solved first; orientation only uses the joint motion that
+        leaves the tool position unchanged. Blending both in one least-squares
+        solve would instead trade millimetres of position for orientation the
+        arm can never reach, and the arm would stop short of the target.
+        """
+        dof = jacobian.shape[1]
+        position_rows = jacobian[:3]
+        orientation_rows = jacobian[3:]
+        position_inverse = position_rows.T @ np.linalg.solve(
+            position_rows @ position_rows.T + self.damping * np.eye(3), np.eye(3)
+        )
+        primary = position_inverse @ position_error
+        # The nullspace must be exact: one built from the damped inverse lets
+        # the orientation term push the tool off the target, and the two
+        # settle at an equilibrium short of it.
+        _, singular_values, vt = np.linalg.svd(position_rows)
+        rank = int(np.sum(singular_values > 1e-6 * max(float(singular_values[0]), 1e-12)))
+        null_basis = vt[rank:].T
+        nullspace = null_basis @ null_basis.T if null_basis.size else np.zeros((dof, dof))
+        projected = orientation_rows @ nullspace
+        # Heavier damping: the orientation left in this nullspace is often
+        # nearly singular, and an undamped solve would spin the wrist for it.
+        projected_inverse = projected.T @ np.linalg.solve(
+            projected @ projected.T + 1e-2 * np.eye(3), np.eye(3)
+        )
+        weight = float(self.robot.ik_orientation_weight)
+        return primary + projected_inverse @ (
+            weight * orientation_error - orientation_rows @ primary
+        )
 
     def _limit_repulsion(self, q: np.ndarray, lower: np.ndarray, upper: np.ndarray) -> np.ndarray:
         return _limit_repulsion_term(
@@ -150,15 +205,8 @@ class MujocoKinematics:
 
     def _collision_bodies(self) -> tuple[frozenset[int], frozenset[int]]:
         if self._self_collision_filter is None:
-            from telephone.haptics.contact import descendant_body_ids
-
-            model = self.robot.model
             geometry = self.robot.contact_geometry
-            hand_body = int(model.body_parentid[geometry.left_finger_body_id])
-            self._self_collision_filter = (
-                frozenset(descendant_body_ids(model, geometry.robot_base_body_id)),
-                frozenset(descendant_body_ids(model, hand_body)),
-            )
+            self._self_collision_filter = (geometry.robot_body_ids, geometry.hand_body_ids)
         return self._self_collision_filter
 
 

@@ -15,6 +15,7 @@ from telephone.protocol.camera import CameraConfigurationRequest
 from telephone.teleop.action_adapter import PhoneActionAdapter, PhoneActionConfig
 from telephone.teleop.camera_setup import CameraPreview, CameraSetupController
 from telephone.teleop.force_plot import ForcePlot, ForcePlotConfig
+from telephone.teleop.multi_arm import MultiArmActionAdapter, MultiArmTeleopSession
 from telephone.teleop.operator_settings import OperatorSettings, settings_status_payload
 from telephone.teleop.runner import TeleopRunner, TeleopRunnerConfig
 from telephone.transports.webxr import WebXRSessionConfig, WebXRTeleopSession
@@ -69,7 +70,12 @@ class WebXRTeleopRuntime:
         config: WebXRTeleopRuntimeConfig | None = None,
         operator_settings: OperatorSettings | None = None,
         session_info: Mapping[str, Any] | None = None,
+        arm_tokens: Mapping[str, str] | None = None,
     ) -> None:
+        """``arm_tokens`` gives each arm of a bimanual robot its own phone and QR token.
+
+        Without it one phone drives the robot through ``access_token``.
+        """
         if recorder is not None and recorder_factory is not None:
             raise ValueError("Provide recorder or recorder_factory, not both.")
         self.config = WebXRTeleopRuntimeConfig() if config is None else config
@@ -89,12 +95,29 @@ class WebXRTeleopRuntime:
         self._gui_on_main_thread = bool(gui_on_main_thread)
         self._camera_setup_factory = camera_setup_factory
         self._camera_preview_factory = camera_preview_factory
-        self.session = WebXRTeleopSession(
-            session_id=session_id,
-            access_token=access_token,
-            recording_enabled=recorder is not None or recorder_factory is not None,
-            config=self.config.session,
-        )
+        recording_enabled = recorder is not None or recorder_factory is not None
+        self.arms: tuple[str, ...] = ()
+        if arm_tokens is not None and len(arm_tokens) > 1:
+            self.arms = tuple(arm_tokens)
+            self.session: WebXRTeleopSession | MultiArmTeleopSession = MultiArmTeleopSession(
+                {
+                    arm: WebXRTeleopSession(
+                        session_id=session_id,
+                        access_token=token,
+                        recording_enabled=recording_enabled,
+                        config=self.config.session,
+                        arm=arm,
+                    )
+                    for arm, token in arm_tokens.items()
+                }
+            )
+        else:
+            self.session = WebXRTeleopSession(
+                session_id=session_id,
+                access_token=access_token,
+                recording_enabled=recording_enabled,
+                config=self.config.session,
+            )
         self.runner: TeleopRunner | None = None
         self._preview: CameraPreview | None = None
         self._main_thread_setup: _MainThreadCameraSetup | None = None
@@ -109,7 +132,11 @@ class WebXRTeleopRuntime:
         return TeleopRunner(
             environment=self.environment,
             session=self.session,
-            adapter=PhoneActionAdapter(self.config.action),
+            adapter=(
+                MultiArmActionAdapter(self.arms, self.config.action)
+                if self.arms
+                else PhoneActionAdapter(self.config.action)
+            ),
             config=self.config.runner,
             haptics_enabled=self.haptics_enabled,
             haptic_mapper=HapticMapper(self.config.haptic),
@@ -345,6 +372,20 @@ class WebXRTeleopRuntime:
     def stop_requested(self) -> bool:
         """True once the phone's End-session button asks the PC to finalize and quit."""
         return self.session.stop_requested
+
+    def phone_urls(self, base_url: str | None = None) -> dict[str, str]:
+        """The URL each phone opens, by arm (``arm`` for a single-arm robot).
+
+        ``base_url`` is the public HTTPS address; without it, the local one.
+        """
+        if isinstance(self.session, MultiArmTeleopSession):
+            sessions = dict(self.session.arm_sessions)
+        else:
+            sessions = {"arm": self.session}
+        return {
+            arm: session.authorized_local_url if base_url is None else session.authorized_url(base_url)
+            for arm, session in sessions.items()
+        }
 
     def transport_descriptor(self) -> dict[str, Any]:
         _, port = self.session.bound_address

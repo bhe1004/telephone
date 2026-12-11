@@ -83,11 +83,12 @@ class ActiveTimeRecorder:
         self._frames = 0
         self._segment_index = -1
         self._last_active = False
-        self._last_gripper_target: float | None = None
-        self._last_gripper_state: float | None = None
-        self._gripper_capture = False
-        self._gripper_stable_count = 0
-        self._gripper_capture_frames = 0
+        # One entry per gripper: a bimanual robot captures each hand's motion.
+        self._last_gripper_target: np.ndarray | None = None
+        self._last_gripper_state: np.ndarray | None = None
+        self._gripper_capture = np.zeros(0, dtype=bool)
+        self._gripper_stable_count = np.zeros(0, dtype=np.int64)
+        self._gripper_capture_frames = np.zeros(0, dtype=np.int64)
         self._failure: str | None = None
         self._last_success = False
 
@@ -121,9 +122,7 @@ class ActiveTimeRecorder:
         self._last_active = False
         self._last_gripper_target = None
         self._last_gripper_state = self._gripper_state()
-        self._gripper_capture = False
-        self._gripper_stable_count = 0
-        self._gripper_capture_frames = 0
+        self._reset_gripper_capture()
         self._pause_fingerprint = self.environment.get_state_fingerprint()
         self._failure = None
         self._last_success = self.environment.is_success()
@@ -155,13 +154,7 @@ class ActiveTimeRecorder:
 
             applied = self.environment.canonicalize_action(action)
             gripper_target = self._binary_gripper_target(applied)
-            clutch_active = bool(
-                snapshot is not None
-                and snapshot.session_active
-                and snapshot.tracking_state is TrackingState.TRACKING
-                and snapshot.clutch
-                and control_active
-            )
+            clutch_active = control_active and _clutch_held(snapshot)
             gripper_active = self._update_gripper_capture(gripper_target)
             if not clutch_active and not gripper_active:
                 self._last_active = False
@@ -173,7 +166,7 @@ class ActiveTimeRecorder:
 
             if gripper_active and not clutch_active:
                 applied = self.environment.zero_action()
-                applied[6] = np.float32(gripper_target)
+                applied[list(self._gripper_action_indices())] = gripper_target.astype(np.float32)
                 applied = self.environment.canonicalize_action(applied)
 
             previous_observation = self._copy_observation(self._observation)
@@ -282,62 +275,74 @@ class ActiveTimeRecorder:
         self._clear_episode_state()
         self.state = RecordingState.CLOSED
 
-    def _update_gripper_capture(self, target: float) -> bool:
+    def _update_gripper_capture(self, target: np.ndarray) -> bool:
         current = self._gripper_state()
-        target_changed = (
-            self._last_gripper_target is not None
-            and abs(target - self._last_gripper_target) > self.gripper_target_tolerance
-        )
+        if self._gripper_capture.shape != current.shape:
+            self._reset_gripper_capture(len(current))
         if self._last_gripper_target is None:
-            target_changed = abs(target - current) > self.gripper_target_tolerance
-        if target_changed:
-            self._gripper_capture = True
-            self._gripper_stable_count = 0
-            self._gripper_capture_frames = 0
+            target_changed = np.abs(target - current) > self.gripper_target_tolerance
+        else:
+            target_changed = np.abs(target - self._last_gripper_target) > self.gripper_target_tolerance
+        self._gripper_capture[target_changed] = True
+        self._gripper_stable_count[target_changed] = 0
+        self._gripper_capture_frames[target_changed] = 0
 
-        if self._gripper_capture:
-            movement = (
-                0.0 if self._last_gripper_state is None else abs(current - self._last_gripper_state)
-            )
-            if movement < self.gripper_motion_tolerance:
-                self._gripper_stable_count += 1
-            else:
-                self._gripper_stable_count = 0
-            reached = abs(target - current) <= self.gripper_target_tolerance
-            timed_out = self._gripper_capture_frames >= self.gripper_timeout_frames
-            stalled = self._gripper_stable_count >= self.gripper_stable_frames
-            if reached or timed_out or stalled:
-                self._gripper_capture = False
-            else:
-                self._gripper_capture_frames += 1
-
-        self._last_gripper_target = target
-        self._last_gripper_state = current
-        return self._gripper_capture
-
-    @staticmethod
-    def _binary_gripper_target(action: np.ndarray) -> float:
-        target = float(np.asarray(action).reshape(-1)[6])
-        if np.isclose(target, 0.0, rtol=0.0, atol=1e-6):
-            return 0.0
-        if np.isclose(target, 1.0, rtol=0.0, atol=1e-6):
-            return 1.0
-        raise RecordingIntegrityError(
-            "Record mode accepts only binary gripper targets 0 (open) or 1 (closed)."
+        movement = (
+            np.zeros_like(current)
+            if self._last_gripper_state is None
+            else np.abs(current - self._last_gripper_state)
         )
+        capturing = self._gripper_capture.copy()
+        still = movement < self.gripper_motion_tolerance
+        self._gripper_stable_count[capturing & still] += 1
+        self._gripper_stable_count[capturing & ~still] = 0
+        reached = np.abs(target - current) <= self.gripper_target_tolerance
+        timed_out = self._gripper_capture_frames >= self.gripper_timeout_frames
+        stalled = self._gripper_stable_count >= self.gripper_stable_frames
+        done = capturing & (reached | timed_out | stalled)
+        self._gripper_capture[done] = False
+        self._gripper_capture_frames[capturing & ~done] += 1
+
+        self._last_gripper_target = target.copy()
+        self._last_gripper_state = current
+        return bool(np.any(self._gripper_capture))
+
+    def _gripper_action_indices(self) -> tuple[int, ...]:
+        spec = getattr(self.environment, "action_spec", None)
+        return tuple(getattr(spec, "gripper_indices", (6,)))
+
+    def _binary_gripper_target(self, action: np.ndarray) -> np.ndarray:
+        values = np.asarray(action, dtype=np.float64).reshape(-1)[list(self._gripper_action_indices())]
+        targets = np.empty_like(values)
+        for index, target in enumerate(values):
+            if np.isclose(target, 0.0, rtol=0.0, atol=1e-6):
+                targets[index] = 0.0
+            elif np.isclose(target, 1.0, rtol=0.0, atol=1e-6):
+                targets[index] = 1.0
+            else:
+                raise RecordingIntegrityError(
+                    "Record mode accepts only binary gripper targets 0 (open) or 1 (closed)."
+                )
+        return targets
+
+    def _reset_gripper_capture(self, count: int | None = None) -> None:
+        if count is None:
+            count = len(self._gripper_capture)
+        self._gripper_capture = np.zeros(count, dtype=bool)
+        self._gripper_stable_count = np.zeros(count, dtype=np.int64)
+        self._gripper_capture_frames = np.zeros(count, dtype=np.int64)
 
     def _cancel_gripper_capture(self) -> None:
-        self._gripper_capture = False
-        self._gripper_stable_count = 0
-        self._gripper_capture_frames = 0
+        self._reset_gripper_capture()
         self._last_gripper_state = self._gripper_state()
 
-    def _gripper_state(self) -> float:
+    def _gripper_state(self) -> np.ndarray:
         assert self._observation is not None
         state = self._observation.get("observation.state")
         if state is None:
             raise RecordingIntegrityError("Active-time recording requires observation.state.")
-        return float(np.asarray(state).reshape(-1)[-1])
+        indices = list(getattr(self.environment, "state_gripper_indices", (-1,)))
+        return np.asarray(state, dtype=np.float64).reshape(-1)[indices].copy()
 
     def _pause(self) -> None:
         if self._pause_fingerprint is None:
@@ -364,9 +369,7 @@ class ActiveTimeRecorder:
         self._last_active = False
         self._last_gripper_target = None
         self._last_gripper_state = None
-        self._gripper_capture = False
-        self._gripper_stable_count = 0
-        self._gripper_capture_frames = 0
+        self._reset_gripper_capture(0)
         self._last_success = False
 
     @staticmethod
@@ -376,3 +379,16 @@ class ActiveTimeRecorder:
     def _expect(self, state: RecordingState) -> None:
         if self.state is not state:
             raise RecordingError(f"Expected recording state {state.value}, got {self.state.value}.")
+
+
+def _clutch_held(snapshot: Any) -> bool:
+    """True while the operator holds a clutch; for several phones, any of them."""
+    arms = getattr(snapshot, "arms", None)
+    if arms is not None:
+        return any(_clutch_held(item) for item in arms.values())
+    return bool(
+        snapshot is not None
+        and snapshot.session_active
+        and snapshot.tracking_state is TrackingState.TRACKING
+        and snapshot.clutch
+    )

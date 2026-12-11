@@ -134,4 +134,4 @@ def test_unknown_ids_and_boolean_versions_are_rejected_with_allowed_values() -> 
     assert by_field["protocol_version"]["code"] == "unsupported_version"
     assert by_field["session_config_version"]["code"] == "unsupported_version"
     assert "LiftCube-v0" in by_field["environment"]["allowed"]
-    assert by_field["robot"]["allowed"] == ["Franka-v0"]
+    assert "Franka-v0" in by_field["robot"]["allowed"]

@@ -66,6 +66,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Environment to teleoperate (default: LiftCube-v0).",
     )
     webxr.add_argument(
+        "--robot",
+        default=None,
+        help=(
+            "Robot to teleoperate, e.g. Franka-v0, UR5e-v0, SO101-v0 or OpenArm-v0 "
+            "(default: the environment's first robot). A two-arm robot shows one QR code per arm."
+        ),
+    )
+    webxr.add_argument(
         "--no-tunnel",
         action="store_true",
         help="Serve locally without Cloudflare HTTPS (PC-only diagnostics).",
@@ -217,6 +225,7 @@ def _run_webxr(
     force_plot: bool,
     no_tunnel: bool,
     record: bool,
+    robot_id: str | None = None,
 ) -> int:
     from telephone.cli.qr import print_terminal_qr
     from telephone.protocol.constants import PROTOCOL_VERSION, SESSION_CONFIG_VERSION
@@ -268,10 +277,15 @@ def _run_webxr(
             action=action_config,
             haptic=HapticMapperConfig(feedback_mode=haptic_mode),
         )
+        arms = tuple(getattr(environment, "arm_names", lambda: ())())
         runtime = WebXRTeleopRuntime(
             environment=environment,
             session_id=session_id,
             access_token=token,
+            # A two-arm robot gets one phone per arm, each with its own QR token.
+            arm_tokens=(
+                {arm: secrets.token_urlsafe(32) for arm in arms} if len(arms) > 1 else None
+            ),
             haptics_enabled=config.haptics_enabled,
             recorder_factory=recorder_factory if recording_enabled else None,
             require_camera_configuration=True,
@@ -320,6 +334,19 @@ def _run_webxr(
                 f"Unknown environment {environment_id!r}.",
                 hint=f"Available environments: {available}.",
             )
+        if robot_id is not None:
+            selected = next(
+                (p for p in pairs if p["environment"] == environment_id and p["robot"] == robot_id),
+                None,
+            )
+            if selected is None:
+                available = ", ".join(
+                    sorted(p["robot"] for p in pairs if p["environment"] == environment_id)
+                )
+                raise ConfigurationError(
+                    f"{environment_id} has no robot {robot_id!r}.",
+                    hint=f"Robots for {environment_id}: {available}.",
+                )
         request = {
             "type": "start_session",
             "protocol_version": PROTOCOL_VERSION,
@@ -345,17 +372,19 @@ def _run_webxr(
             request,
         )
         runtime = runtime_holder["active"]
-        local_url = runtime.session.authorized_local_url
         if no_tunnel:
-            phone_url = local_url
+            phone_urls = runtime.phone_urls()
             print("Local diagnostic URL (ordinary HTTP is not a Galaxy WebXR secure context):")
         else:
             host, port = runtime.session.bound_address
             tunnel = CloudflareTunnel(f"http://{host}:{port}")
             tunnel.start()
-            public_url = tunnel.wait_for_url()
-            phone_url = runtime.session.authorized_url(public_url)
-        print_terminal_qr(phone_url, label="the Galaxy Camera app")
+            phone_urls = runtime.phone_urls(tunnel.wait_for_url())
+        if len(phone_urls) == 1:
+            print_terminal_qr(next(iter(phone_urls.values())), label="the Galaxy Camera app")
+        else:
+            for arm, phone_url in phone_urls.items():
+                print_terminal_qr(phone_url, label=f"the {arm.upper()} arm's phone (Galaxy Camera app)")
         print(f"Environment: {started.environment} + {started.robot}")
         if record:
             print(
@@ -478,6 +507,7 @@ def dispatch(args: argparse.Namespace, config: RuntimeConfig) -> int:
         return _run_webxr(
             _with_teleop_overrides(config, controller=args.controller, motion=args.motion),
             environment_id=args.environment,
+            robot_id=args.robot,
             haptic_mode=HapticFeedbackMode(args.haptic_mode),
             force_plot=args.force_plot,
             no_tunnel=args.no_tunnel,

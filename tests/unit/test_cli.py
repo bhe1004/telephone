@@ -62,6 +62,13 @@ def test_webxr_takes_an_environment_name() -> None:
     assert selected.environment == "LiftCube-v0"
 
 
+def test_webxr_takes_a_robot_name() -> None:
+    parser = build_parser()
+
+    assert parser.parse_args(["webxr"]).robot is None
+    assert parser.parse_args(["webxr", "--robot", "OpenArm-v0"]).robot == "OpenArm-v0"
+
+
 def test_every_registered_environment_can_be_named_on_the_command_line() -> None:
     """A task in the catalog is a task the CLI can start, or the flag is a trap."""
     import telephone

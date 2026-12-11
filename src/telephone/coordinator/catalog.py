@@ -139,7 +139,7 @@ def build_runtime_catalog(
                 PairObservations(
                     environment=environment.id,
                     robot=robot_id,
-                    options=environment.observations,
+                    options=environment.observations_for(robot),
                 )
             )
 

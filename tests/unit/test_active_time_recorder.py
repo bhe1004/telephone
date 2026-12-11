@@ -305,3 +305,59 @@ def test_paused_physical_mutation_aborts_episode_instead_of_stitching_hidden_tra
 
     assert recorder.state is RecordingState.FAILED
     assert writer.abort_count == 1
+
+
+def test_bimanual_recorder_captures_either_gripper_and_either_clutch() -> None:
+    from telephone.environment import make
+    from telephone.teleop.multi_arm import MultiArmSnapshot
+
+    environment = make(environment="LiftCube-v0", robot="OpenArm-v0", observations=["state"])
+    writer = MemoryWriter()
+    recorder = ActiveTimeRecorder(
+        environment=environment, writer=writer, task="Lift the cube.", target_episodes=1
+    )
+    try:
+        recorder.begin_episode()
+        idle = {"left": _snapshot(packet_seq=1, clutch=False), "right": _snapshot(packet_seq=1, clutch=False)}
+        hold = environment.zero_action()
+        hold[list(environment.action_spec.gripper_indices)] = 0.0
+
+        # Nothing held and both grippers still: physics stays paused.
+        step = recorder.process(
+            MultiArmSnapshot(arms=idle, timed_out={"left": False, "right": False}),
+            hold,
+            control_active=False,
+            control_timestamp_ns=time.monotonic_ns(),
+        )
+        assert not step.stepped
+
+        # Closing only the right gripper is recorded, with the left one unchanged.
+        close_right = hold.copy()
+        close_right[environment.action_spec.gripper_indices[1]] = 1.0
+        step = recorder.process(
+            MultiArmSnapshot(arms=idle, timed_out={"left": False, "right": False}),
+            close_right,
+            control_active=False,
+            control_timestamp_ns=time.monotonic_ns(),
+        )
+        assert step.stepped
+        recorded = writer.frames[-1]["action"]
+        assert recorded[environment.action_spec.gripper_indices[0]] == 0.0
+        assert recorded[environment.action_spec.gripper_indices[1]] == 1.0
+
+        # Holding only the left clutch is active time too.
+        left_clutch = {
+            "left": _snapshot(packet_seq=2, clutch=True),
+            "right": _snapshot(packet_seq=2, clutch=False),
+        }
+        frames = len(writer.frames)
+        step = recorder.process(
+            MultiArmSnapshot(arms=left_clutch, timed_out={"left": False, "right": False}),
+            close_right,
+            control_active=True,
+            control_timestamp_ns=time.monotonic_ns(),
+        )
+        assert step.stepped and len(writer.frames) == frames + 1
+    finally:
+        recorder.close()
+        environment.close()

@@ -313,6 +313,7 @@
         start: "Start", start_ar: "Start AR", restart_ar: "Start AR again", connecting_button: "Connecting to PC…",
         configuring_button: "Setting up cameras on the PC…",
         mode_record: (n) => `Record · ${n} episodes`, mode_teleop: "Teleoperation",
+        arm_left: "Left arm", arm_right: "Right arm",
         connected_chip: "PC connected", disconnected_chip: "Not connected",
         holding: "Holding", holding_sub: "Press and hold: the robot follows",
         moving: "Moving", moving_sub: "Let go to stop",
@@ -367,6 +368,7 @@
         start: "시작", start_ar: "AR 시작", restart_ar: "AR 다시 시작", connecting_button: "PC 연결 중…",
         configuring_button: "PC에서 카메라 설정 중…",
         mode_record: (n) => `녹화 · 에피소드 ${n}개`, mode_teleop: "텔레옵",
+        arm_left: "왼팔", arm_right: "오른팔",
         connected_chip: "PC 연결됨", disconnected_chip: "연결 안 됨",
         holding: "대기", holding_sub: "누르고 있으면 로봇이 따라옵니다",
         moving: "조작 중", moving_sub: "손을 떼면 멈춥니다",
@@ -1148,9 +1150,16 @@
       }
     }
 
+    function armLabel() {
+      const arm = sessionInfo?.arm;
+      return arm === "left" || arm === "right" ? t(`arm_${arm}`) : "";
+    }
+
     function renderSetup() {
       $("task-name").textContent = sessionInfo?.environment_name || "Telephone";
       const parts = [];
+      const arm = armLabel();
+      if (arm) parts.push(arm);
       if (sessionInfo?.robot_name) parts.push(sessionInfo.robot_name);
       parts.push(recordMode ? t("mode_record", sessionInfo?.target_episodes ?? "?") : t("mode_teleop"));
       $("task-sub").textContent = parts.join(" · ");
@@ -1235,7 +1244,9 @@
       else if (recordMode && !episodeActive()) { title = t("waiting_episode"); sub = t("waiting_episode_sub"); }
       else if (clutch) { title = t("moving"); sub = t("moving_sub"); }
       else { title = t("holding"); sub = t("holding_sub"); }
-      $("state-title").textContent = title;
+      // With one phone per arm, each phone says which arm it drives.
+      const arm = armLabel();
+      $("state-title").textContent = arm ? `${arm} · ${title}` : title;
       $("state-sub").textContent = sub;
 
       const hintKey = teleopHintKey();

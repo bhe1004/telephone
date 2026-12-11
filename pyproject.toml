@@ -54,8 +54,20 @@ where = ["src"]
 telephone = ["py.typed"]
 "telephone.dashboard.static" = ["*.html"]
 "telephone.transports.static" = ["*.html"]
-"telephone.envs.task.lift_cube.assets" = ["*.xml"]
 "telephone.robots.assets.fr3" = ["*.xml", "*.md", "*.png", "LICENSE", "assets/*.obj", "assets/*.stl"]
+"telephone.robots.assets.ur5e" = ["*.xml", "*.md", "LICENSE", "assets/*.obj"]
+"telephone.robots.assets.robotiq_2f85" = ["*.xml", "*.md", "LICENSE", "assets/*.stl"]
+"telephone.robots.assets.so101" = ["*.xml", "*.md", "LICENSE", "assets/*.stl"]
+"telephone.robots.assets.openarm" = [
+    "*.md",
+    "LICENSE",
+    "pedestal/*.xml",
+    "bimanual/*.xml",
+    "components/*.xml",
+    "components/actuators/*.xml",
+    "assets/**/*.obj",
+    "assets/**/*.stl",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

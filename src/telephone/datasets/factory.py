@@ -55,6 +55,8 @@ def create_session_recorder(
         dataset_name=session_config.dataset_name,
         robot_type=session_config.robot,
         observation_spec=environment.observation_spec,
+        action_shape=tuple(environment.action_spec.shape),
+        action_names=_action_names(environment.action_spec),
         dataset_metadata={
             "telephone_version": __version__,
             "git_revision": git_revision,
@@ -80,3 +82,10 @@ def create_session_recorder(
             "app_version": None,
         },
     )
+
+
+
+def _action_names(action_spec: Any) -> tuple[str, ...] | None:
+    """One name per action value, e.g. ``left.gripper_target``, when the spec lists them."""
+    fields = tuple(getattr(action_spec, "fields", ()))
+    return fields if len(fields) == action_spec.shape[0] else None

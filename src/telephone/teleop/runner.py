@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import time
 from collections import deque
 from collections.abc import Callable, Mapping
@@ -101,6 +102,35 @@ class TeleopRunnerMetrics:
     recording_error: str | None
 
 
+@dataclass
+class _ArmChannel:
+    """What one phone owns: its arm's adapter, contact detection, haptics and status.
+
+    A single-arm session has one channel with ``arm=None``; a session with one
+    phone per arm has a channel per arm.
+    """
+
+    arm: str | None
+    session: Any
+    adapter: Any
+    contact_detector: RobotContactDetector
+    haptic_mapper: HapticMapper
+    gripper_index: int
+    haptic_feedback_allowed: bool = False
+    last_teleop_status: tuple[str, str] | None = None
+
+    def reset(self) -> None:
+        self.contact_detector.reset()
+        self.haptic_mapper.reset()
+        self.haptic_feedback_allowed = False
+        self.last_teleop_status = None
+
+    def snapshot(self, snapshot: Any) -> Any:
+        if self.arm is None or snapshot is None:
+            return snapshot
+        return snapshot.arms.get(self.arm)
+
+
 class TeleopRunner:
     def __init__(
         self,
@@ -147,7 +177,6 @@ class TeleopRunner:
         self._external_force_n = 0.0
         self._disturbance_reason = "unavailable"
         self._haptic_messages_sent = 0
-        self._last_teleop_status: tuple[str, str] | None = None
         self._recording_commands: SimpleQueue[RecordingCommandRequest] = SimpleQueue()
         self._recording_error: str | None = None
         self._last_recording_status: tuple[Any, ...] | None = None
@@ -155,6 +184,47 @@ class TeleopRunner:
         self._recording_consecutive_overruns = 0
         self._settings_requests: deque[Any] = deque()
         self._settings_locked: bool | None = None
+        self._channels = self._build_channels()
+
+    def _build_channels(self) -> tuple[_ArmChannel, ...]:
+        arm_sessions = getattr(self.session, "arm_sessions", None)
+        if arm_sessions is None:
+            return (
+                _ArmChannel(
+                    arm=None,
+                    session=self.session,
+                    adapter=self.adapter,
+                    contact_detector=self.contact_detector,
+                    haptic_mapper=self.haptic_mapper,
+                    gripper_index=6,
+                ),
+            )
+        adapters = getattr(self.adapter, "adapters", None)
+        if adapters is None or tuple(adapters) != tuple(arm_sessions):
+            raise ValueError("A session with one phone per arm needs a matching multi-arm adapter.")
+        action_spec = self.environment.action_spec
+        channels = []
+        for index, (arm, session) in enumerate(arm_sessions.items()):
+            first = index == 0
+            channels.append(
+                _ArmChannel(
+                    arm=arm,
+                    session=session,
+                    adapter=adapters[arm],
+                    # The first arm keeps the instances the caller passed in, which
+                    # the metrics report; the others get copies of their settings.
+                    contact_detector=(
+                        self.contact_detector if first else copy.deepcopy(self.contact_detector)
+                    ),
+                    haptic_mapper=self.haptic_mapper if first else copy.deepcopy(self.haptic_mapper),
+                    gripper_index=action_spec.gripper_indices[action_spec.arms.index(arm)],
+                )
+            )
+        return tuple(channels)
+
+    def _reset_channels(self) -> None:
+        for channel in self._channels:
+            channel.reset()
 
     @property
     def running(self) -> bool:
@@ -171,8 +241,7 @@ class TeleopRunner:
                 # The phone may have changed settings before this runner existed.
                 self._apply_action_config(self.operator_settings.config)
             self.adapter.reset(self.environment)
-            self.contact_detector.reset()
-            self.haptic_mapper.reset()
+            self._reset_channels()
             self._haptic_feedback_allowed = False
             self._haptic_mode = "NONE"
             self._haptic_intensity = 0.0
@@ -343,7 +412,11 @@ class TeleopRunner:
                         step_info = recording_step.info
                     self._publish_recording_status()
                 if physics_advanced:
-                    self.adapter.annotate_controller_warning(step_info.get("controller_warning"))
+                    annotate_step = getattr(self.adapter, "annotate_step_info", None)
+                    if annotate_step is not None:
+                        annotate_step(step_info)
+                    else:
+                        self.adapter.annotate_controller_warning(step_info.get("controller_warning"))
                 self._publish_teleop_status()
                 if self.haptics_enabled and physics_advanced:
                     self._update_haptics(snapshot, action, now=self._clock())
@@ -431,15 +504,16 @@ class TeleopRunner:
                     self._exit_reason = "stopped"
 
     def _publish_teleop_status(self) -> None:
-        """Tell a transport that wants it when the safety state or reason changes."""
-        send = getattr(self.session, "send_teleop_status", None)
-        if send is None:
-            return
-        current = (self.adapter.state.value, self.adapter.reason)
-        if current == self._last_teleop_status:
-            return
-        self._last_teleop_status = current
-        send({"type": "teleop_status", "safety_state": current[0], "safety_reason": current[1]})
+        """Tell each phone that wants it when its arm's safety state or reason changes."""
+        for channel in self._channels:
+            send = getattr(channel.session, "send_teleop_status", None)
+            if send is None:
+                continue
+            current = (channel.adapter.state.value, channel.adapter.reason)
+            if current == channel.last_teleop_status:
+                continue
+            channel.last_teleop_status = current
+            send({"type": "teleop_status", "safety_state": current[0], "safety_reason": current[1]})
 
     def _episode_in_progress(self) -> bool:
         if self.recorder is None:
@@ -532,8 +606,7 @@ class TeleopRunner:
                     if command is RecordingCommand.START_EPISODE:
                         self.recorder.begin_episode()
                         self.adapter.reset(self.environment)
-                        self.contact_detector.reset()
-                        self.haptic_mapper.reset()
+                        self._reset_channels()
                     elif command is RecordingCommand.FINISH_EPISODE:
                         self.recorder.finish_episode()
                     elif command is RecordingCommand.SAVE_EPISODE:
@@ -541,8 +614,7 @@ class TeleopRunner:
                     elif command is RecordingCommand.RETRY_EPISODE:
                         self.recorder.retry_episode()
                         self.adapter.reset(self.environment)
-                        self.contact_detector.reset()
-                        self.haptic_mapper.reset()
+                        self._reset_channels()
                     elif command is RecordingCommand.DISCARD_EPISODE:
                         self.recorder.discard_episode()
                     self._recording_error = None
@@ -646,89 +718,93 @@ class TeleopRunner:
             send(payload)
 
     def _send_final_none(self) -> None:
-        session_id = getattr(self.session, "session_id", None)
-        if not isinstance(session_id, str):
-            return
-        state = HapticState(
-            session_id=session_id,
-            feedback_seq=self.session.next_feedback_sequence(),
-            source_timestamp_ns=time.monotonic_ns(),
-            mode="NONE",
-            intensity=0.0,
-            ttl_ms=100,
-        )
-        self.session.send_haptic(state)
+        for channel in self._channels:
+            session_id = getattr(channel.session, "session_id", None)
+            if not isinstance(session_id, str):
+                continue
+            state = HapticState(
+                session_id=session_id,
+                feedback_seq=channel.session.next_feedback_sequence(),
+                source_timestamp_ns=time.monotonic_ns(),
+                mode="NONE",
+                intensity=0.0,
+                ttl_ms=100,
+            )
+            channel.session.send_haptic(state)
 
     def _suspend_haptics(self, *, now: float) -> None:
-        if not self._haptic_feedback_allowed and self._haptic_mode == "NONE":
-            return
-        self.contact_detector.reset()
-        command = self.haptic_mapper.update(
-            RobotContactState(body_collision=False, grasp_hold=False),
-            now=now,
-        )
-        self._haptic_feedback_allowed = False
-        self._body_contact_force_n = 0.0
-        self._grasp_contact_force_n = 0.0
-        self._external_force_n = 0.0
-        self._disturbance_reason = "unavailable"
-        if command is None:
-            return
-        state = HapticState(
-            session_id=self.session.session_id,
-            feedback_seq=self.session.next_feedback_sequence(),
-            source_timestamp_ns=time.monotonic_ns(),
-            mode=command.mode,
-            intensity=command.intensity,
-            ttl_ms=command.ttl_ms,
-        )
-        self.session.send_haptic(state)
-        with self._lock:
-            self._haptic_mode = command.mode
-            self._haptic_intensity = command.intensity
-            self._haptic_messages_sent += 1
+        for channel in self._channels:
+            if not channel.haptic_feedback_allowed and self._haptic_mode == "NONE":
+                continue
+            channel.contact_detector.reset()
+            command = channel.haptic_mapper.update(
+                RobotContactState(body_collision=False, grasp_hold=False),
+                now=now,
+            )
+            channel.haptic_feedback_allowed = False
+            self._body_contact_force_n = 0.0
+            self._grasp_contact_force_n = 0.0
+            self._external_force_n = 0.0
+            self._disturbance_reason = "unavailable"
+            self._send_haptic_command(channel, command)
+        self._haptic_feedback_allowed = any(item.haptic_feedback_allowed for item in self._channels)
 
     def _update_haptics(self, snapshot: Any, action: Any, *, now: float) -> None:
+        values = np.asarray(action).reshape(-1)
+        for channel in self._channels:
+            self._update_channel_haptics(channel, channel.snapshot(snapshot), values, now=now)
+        self._haptic_feedback_allowed = any(item.haptic_feedback_allowed for item in self._channels)
+
+    def _update_channel_haptics(
+        self, channel: _ArmChannel, snapshot: Any, action: np.ndarray, *, now: float
+    ) -> None:
         feedback_allowed = bool(
             snapshot is not None
             and snapshot.session_active
             and snapshot.tracking_state is TrackingState.TRACKING
-            and not self.session.is_timed_out()
+            and not channel.session.is_timed_out()
         )
         command: HapticCommand | None
         if not feedback_allowed:
-            if not self._haptic_feedback_allowed:
+            if not channel.haptic_feedback_allowed:
                 return
-            self.contact_detector.reset()
+            channel.contact_detector.reset()
             contact = RobotContactState(body_collision=False, grasp_hold=False)
             disturbance = DisturbanceEstimate.unavailable()
-            command = self.haptic_mapper.update(contact, now=now, disturbance=disturbance)
+            command = channel.haptic_mapper.update(contact, now=now, disturbance=disturbance)
         else:
-            forces = self.environment.get_contact_forces()
-            contact = self.contact_detector.update(
+            if channel.arm is None:
+                forces = self.environment.get_contact_forces()
+                disturbance = self.environment.get_disturbance()
+            else:
+                forces = self.environment.get_contact_forces(channel.arm)
+                disturbance = self.environment.get_disturbance(channel.arm)
+            contact = channel.contact_detector.update(
                 forces,
-                gripper_command=float(np.asarray(action).reshape(-1)[6]),
+                gripper_command=float(action[channel.gripper_index]),
                 now=now,
             )
-            disturbance = self.environment.get_disturbance()
-            command = self.haptic_mapper.update(contact, now=now, disturbance=disturbance)
-        self._haptic_feedback_allowed = feedback_allowed
+            command = channel.haptic_mapper.update(contact, now=now, disturbance=disturbance)
+        channel.haptic_feedback_allowed = feedback_allowed
         with self._lock:
             self._body_contact_force_n = contact.body_force_n
             self._grasp_contact_force_n = contact.grasp_force_n
             self._external_force_n = disturbance.force_n
             self._disturbance_reason = disturbance.reason
+        self._send_haptic_command(channel, command)
+
+    def _send_haptic_command(self, channel: _ArmChannel, command: HapticCommand | None) -> None:
         if command is None:
             return
         state = HapticState(
-            session_id=self.session.session_id,
-            feedback_seq=self.session.next_feedback_sequence(),
+            session_id=channel.session.session_id,
+            feedback_seq=channel.session.next_feedback_sequence(),
             source_timestamp_ns=time.monotonic_ns(),
             mode=command.mode,
             intensity=command.intensity,
             ttl_ms=command.ttl_ms,
         )
-        self.session.send_haptic(state)
+        channel.session.send_haptic(state)
         with self._lock:
             self._haptic_mode = command.mode
             self._haptic_intensity = command.intensity

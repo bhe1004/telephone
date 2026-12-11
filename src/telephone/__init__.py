@@ -40,7 +40,8 @@ def list_observations(*, environment: str, robot: str) -> tuple[dict[str, object
         from telephone.errors import RegistryError
 
         raise RegistryError(f"Robot {robot!r} lacks required capabilities: {sorted(missing)}.")
-    return tuple(option.as_dict() for option in environment_registration.observations)
+    options = environment_registration.observations_for(robot_registration.description)
+    return tuple(option.as_dict() for option in options)
 
 
 __all__ = ["__version__", "list_environments", "list_observations", "list_robots"]

@@ -9,7 +9,9 @@ from telephone.envs.base.registry import (
     EnvironmentRegistration,
     EnvironmentRegistry,
 )
-from telephone.envs.task.lift_cube.observations import LIFT_CUBE_OBSERVATIONS
+from telephone.envs.task.lift_cube.layout import LIFT_CUBE_LAYOUTS
+from telephone.envs.task.lift_cube.observations import lift_cube_observations
+from telephone.robots.franka import FRANKA_DESCRIPTION
 
 
 def _create_environment(**kwargs: Any):
@@ -25,9 +27,10 @@ def register(registry: EnvironmentRegistry) -> None:
             version=0,
             display_name="Lift Cube",
             factory=_create_environment,
-            compatible_robot_ids=frozenset({"Franka-v0"}),
+            compatible_robot_ids=frozenset(LIFT_CUBE_LAYOUTS),
             required_robot_capabilities=frozenset({"cartesian_pose_control", "parallel_gripper"}),
-            observations=LIFT_CUBE_OBSERVATIONS,
+            observations=lift_cube_observations(FRANKA_DESCRIPTION),
             controller_ids=frozenset(CONTROLLER_IDS),
+            observation_builder=lift_cube_observations,
         )
     )

@@ -49,6 +49,14 @@ class _Robot:
     def arm_velocity(self) -> np.ndarray:
         return self._velocity.copy()
 
+    def ee_jacobian(self, data=None) -> np.ndarray:
+        import mujoco
+
+        jacobian_position = np.zeros((3, self.model.nv))
+        jacobian_rotation = np.zeros((3, self.model.nv))
+        mujoco.mj_jacBody(self.model, self.data, jacobian_position, jacobian_rotation, self.ee_body_id)
+        return np.vstack((jacobian_position, jacobian_rotation))
+
 
 class _FakeMujoco:
     def __init__(self, jacobian: np.ndarray) -> None:

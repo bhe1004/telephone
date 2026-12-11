@@ -41,16 +41,24 @@ class MujocoContactMonitor:
         *,
         model: Any,
         data: Any,
-        robot_base_body_id: int,
-        left_finger_body_id: int,
-        right_finger_body_id: int,
+        robot_base_body_id: int | None = None,
+        left_finger_body_id: int | None = None,
+        right_finger_body_id: int | None = None,
         graspable_body_ids: set[int] | frozenset[int],
+        robot_body_ids: set[int] | frozenset[int] | None = None,
+        left_finger_body_ids: set[int] | frozenset[int] | None = None,
+        right_finger_body_ids: set[int] | frozenset[int] | None = None,
     ) -> None:
+        """Group the robot's collision geoms into body, left finger and right finger.
+
+        Give each group either as a root body (its whole subtree) or as an
+        explicit body set; the sets win when both are given.
+        """
         self.model = model
         self.data = data
-        robot_bodies = descendant_body_ids(model, robot_base_body_id)
-        left_bodies = descendant_body_ids(model, left_finger_body_id)
-        right_bodies = descendant_body_ids(model, right_finger_body_id)
+        robot_bodies = self._bodies(model, robot_body_ids, robot_base_body_id, "robot")
+        left_bodies = self._bodies(model, left_finger_body_ids, left_finger_body_id, "left finger")
+        right_bodies = self._bodies(model, right_finger_body_ids, right_finger_body_id, "right finger")
         if left_bodies & right_bodies:
             raise ValueError("Left and right finger body trees must not overlap.")
         self.left_finger_geoms = frozenset(collision_geoms_for_bodies(model, left_bodies))
@@ -64,6 +72,36 @@ class MujocoContactMonitor:
         self._body_force_n = 0.0
         self._left_force_by_body: dict[int, float] = {}
         self._right_force_by_body: dict[int, float] = {}
+
+    @classmethod
+    def for_geometry(
+        cls,
+        *,
+        model: Any,
+        data: Any,
+        geometry: Any,
+        graspable_body_ids: set[int] | frozenset[int],
+    ) -> MujocoContactMonitor:
+        """A monitor for one arm described by a ``RobotContactGeometry``."""
+        return cls(
+            model=model,
+            data=data,
+            graspable_body_ids=graspable_body_ids,
+            robot_body_ids=geometry.robot_body_ids or None,
+            left_finger_body_ids=geometry.left_finger_body_ids or None,
+            right_finger_body_ids=geometry.right_finger_body_ids or None,
+            robot_base_body_id=geometry.robot_base_body_id,
+            left_finger_body_id=geometry.left_finger_body_id,
+            right_finger_body_id=geometry.right_finger_body_id,
+        )
+
+    @staticmethod
+    def _bodies(model: Any, explicit: Any, root: int | None, name: str) -> set[int]:
+        if explicit:
+            return {int(body) for body in explicit}
+        if root is None:
+            raise ValueError(f"Give the {name} bodies as a root body or as a body set.")
+        return descendant_body_ids(model, root)
 
     def begin_control_step(self) -> None:
         self._body_force_n = 0.0

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -11,20 +11,24 @@ from telephone.robots.base import MujocoRobotRuntime
 
 @dataclass(frozen=True)
 class JointPDConfig:
-    kp: np.ndarray = field(
-        default_factory=lambda: np.array([280.0, 280.0, 260.0, 240.0, 110.0, 95.0, 80.0], dtype=np.float64)
-    )
-    kd: np.ndarray = field(
-        default_factory=lambda: np.array([52.0, 52.0, 48.0, 44.0, 18.0, 16.0, 14.0], dtype=np.float64)
-    )
+    kp: np.ndarray
+    kd: np.ndarray
+
+    @classmethod
+    def for_robot(cls, robot: MujocoRobotRuntime) -> JointPDConfig:
+        return cls(
+            kp=np.asarray(robot.joint_kp, dtype=np.float64).copy(),
+            kd=np.asarray(robot.joint_kd, dtype=np.float64).copy(),
+        )
 
 
 class JointPDController:
     def __init__(self, robot: MujocoRobotRuntime, config: JointPDConfig | None = None) -> None:
         self.robot = robot
-        self.config = JointPDConfig() if config is None else config
-        if self.config.kp.shape != (7,) or self.config.kd.shape != (7,):
-            raise ValueError("Franka joint gains must have shape (7,).")
+        self.config = JointPDConfig.for_robot(robot) if config is None else config
+        dof = robot.dof
+        if self.config.kp.shape != (dof,) or self.config.kd.shape != (dof,):
+            raise ValueError(f"Joint gains must have shape ({dof},).")
 
     def torque(
         self,
@@ -37,16 +41,17 @@ class JointPDController:
         target that is moving along an interpolated path is tracked without the
         damping term braking against the intended motion.
         """
+        dof = self.robot.dof
         target = np.asarray(target_position, dtype=np.float64)
-        if target.shape != (7,):
-            raise ValueError(f"Joint target must have shape (7,), got {target.shape}.")
+        if target.shape != (dof,):
+            raise ValueError(f"Joint target must have shape ({dof},), got {target.shape}.")
         if target_velocity is None:
-            desired_velocity = np.zeros(7, dtype=np.float64)
+            desired_velocity = np.zeros(dof, dtype=np.float64)
         else:
             desired_velocity = np.asarray(target_velocity, dtype=np.float64)
-            if desired_velocity.shape != (7,):
+            if desired_velocity.shape != (dof,):
                 raise ValueError(
-                    f"Joint target velocity must have shape (7,), got {desired_velocity.shape}."
+                    f"Joint target velocity must have shape ({dof},), got {desired_velocity.shape}."
                 )
         position = self.robot.arm_position()
         velocity = self.robot.arm_velocity()

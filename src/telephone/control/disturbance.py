@@ -95,9 +95,6 @@ class DisturbanceEstimator:
     def __init__(self, robot: MujocoRobotRuntime, config: DisturbanceEstimatorConfig | None = None) -> None:
         self.robot = robot
         self.config = DisturbanceEstimatorConfig() if config is None else config
-        degrees_of_freedom = int(robot.model.nv)
-        self._jacobian_position = np.zeros((3, degrees_of_freedom), dtype=np.float64)
-        self._jacobian_rotation = np.zeros((3, degrees_of_freedom), dtype=np.float64)
 
     def sample(self, *, ik_converged: bool) -> DisturbanceEstimate:
         """Estimate the external wrench from the state the last physics step used.
@@ -168,19 +165,8 @@ class DisturbanceEstimator:
         )
 
     def _end_effector_jacobian(self, mujoco: Any) -> np.ndarray:
-        mujoco.mj_jacBody(
-            self.robot.model,
-            self.robot.data,
-            self._jacobian_position,
-            self._jacobian_rotation,
-            self.robot.ee_body_id,
-        )
-        return np.vstack(
-            (
-                self._jacobian_position[:, self.robot.arm_dof_indices],
-                self._jacobian_rotation[:, self.robot.arm_dof_indices],
-            )
-        )
+        del mujoco
+        return np.asarray(self.robot.ee_jacobian(), dtype=np.float64)
 
 
 @dataclass(frozen=True)

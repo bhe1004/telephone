@@ -2,7 +2,18 @@
 
 Telephone is an open-source PC runtime for smartphone-driven robot teleoperation and LeRobot data collection.
 
-The project is currently under active development. The first supported simulation combination is the MuJoCo `LiftCube-v0` environment with the `Franka-v0` robot. The public runtime starts with one command:
+The project is currently under active development. The MuJoCo `LiftCube-v0` environment runs with four
+robots:
+
+| Robot | Arms | Action | State |
+|---|---|---|---|
+| `Franka-v0` (Franka Research 3) | 1 | `(7,)` | `(22,)` |
+| `UR5e-v0` (UR5e + Robotiq 2F-85) | 1 | `(7,)` | `(20,)` |
+| `SO101-v0` (SO-101) | 1 | `(7,)` | `(18,)` |
+| `OpenArm-v0` (OpenArm, bimanual) | 2 | `(14,)` | `(44,)` |
+
+Each arm contributes a 7-value action block and a `2n + 8` state block (n = joints per arm); see
+[`contracts/v1/README.md`](contracts/v1/README.md). The public runtime starts with one command:
 
 ```bash
 telephone
@@ -56,6 +67,13 @@ Galaxy WebXR recording test:
 
 ```bash
 telephone webxr --record
+```
+
+Pick the robot with `--robot` (default: the environment's first robot). A two-arm robot prints one QR
+code per arm: each phone drives its own arm, and either phone's STOP stops both.
+
+```bash
+telephone webxr --robot OpenArm-v0
 ```
 
 The phone page has three screens:

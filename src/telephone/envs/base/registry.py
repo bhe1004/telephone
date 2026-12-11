@@ -9,6 +9,7 @@ from typing import Any
 from telephone.envs.base.environment import TelephoneEnvironment
 from telephone.envs.base.specs import ObservationOption
 from telephone.errors import RegistryError
+from telephone.robots.base import RobotDescription
 
 EnvironmentFactory = Callable[..., TelephoneEnvironment]
 
@@ -25,6 +26,14 @@ class EnvironmentRegistration:
     #: Arm controllers the environment accepts through its ``controller`` keyword.
     #: Empty means the environment picks its own and takes no such keyword.
     controller_ids: frozenset[str] = frozenset()
+    #: Observations for one robot, when they depend on it (the state vector
+    #: grows with the arm's joint count). None means ``observations`` for all.
+    observation_builder: Callable[[RobotDescription], tuple[ObservationOption, ...]] | None = None
+
+    def observations_for(self, robot: RobotDescription) -> tuple[ObservationOption, ...]:
+        if self.observation_builder is None:
+            return self.observations
+        return self.observation_builder(robot)
 
 
 class EnvironmentRegistry:

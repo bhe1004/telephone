@@ -48,6 +48,8 @@ class LeRobotDatasetWriter:
         dataset_metadata: dict[str, Any],
         fps: int = RECORDING_FPS,
         use_videos: bool = True,
+        action_shape: tuple[int, ...] = (7,),
+        action_names: tuple[str, ...] | None = None,
     ) -> None:
         if fps != RECORDING_FPS:
             raise RecordingError(f"Telephone v1 datasets require fps={RECORDING_FPS}, got {fps}.")
@@ -77,7 +79,12 @@ class LeRobotDatasetWriter:
 
         from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
-        features = self._features(observation_spec, use_videos=use_videos)
+        features = self._features(
+            observation_spec,
+            use_videos=use_videos,
+            action_shape=tuple(action_shape),
+            action_names=action_names,
+        )
         try:
             self._dataset = LeRobotDataset.create(
                 repo_id=f"telephone/{dataset_name}",
@@ -120,10 +127,18 @@ class LeRobotDatasetWriter:
 
     @staticmethod
     def _features(
-        observation_spec: tuple[ObservationOption, ...], *, use_videos: bool
+        observation_spec: tuple[ObservationOption, ...],
+        *,
+        use_videos: bool,
+        action_shape: tuple[int, ...] = (7,),
+        action_names: tuple[str, ...] | None = None,
     ) -> dict[str, dict[str, Any]]:
         features: dict[str, dict[str, Any]] = {
-            "action": {"dtype": "float32", "shape": (7,), "names": None},
+            "action": {
+                "dtype": "float32",
+                "shape": action_shape,
+                "names": None if action_names is None else list(action_names),
+            },
             "telephone.control_timestamp_ns": {
                 "dtype": "int64",
                 "shape": (1,),

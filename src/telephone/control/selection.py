@@ -1,6 +1,6 @@
 """Choose the arm controller that turns corrective actions into joint torques.
 
-Both controllers consume the same 7D corrective action and report the same
+Both controllers consume the same per-arm corrective action and report the same
 diagnostic keys, so an environment can swap one for the other without changing
 its action space or dataset format. The choice is recorded in episode metadata,
 because replaying an episode under a different controller gives different
@@ -41,6 +41,15 @@ class ArmController(Protocol):
         *,
         physics_step_callback: Callable[[], None] | None = None,
     ) -> dict[str, float | bool | int | str]: ...
+
+    # Stepwise form of ``apply`` for environments that step several arms at once.
+    def begin(self, action: ValidatedAction) -> None: ...
+
+    def physics_step(self, step_index: int) -> None: ...
+
+    def after_physics_step(self, step_index: int) -> None: ...
+
+    def finish(self) -> dict[str, float | bool | int | str]: ...
 
 
 _FACTORIES: Mapping[str, Callable[[MujocoRobotRuntime], ArmController]] = {

@@ -7,9 +7,10 @@
 - `protocol_version`: `1`
 - `session_config_version`: `1`
 - environment: `LiftCube-v0`
-- robot: `Franka-v0`
-- action: float32 shape `(7,)`
-- required state: float32 shape `(22,)`
+- robot: `Franka-v0`, `UR5e-v0`, `SO101-v0`, `OpenArm-v0` (`data_contract.json`의 `robots` 표)
+- action: float32, 팔마다 7개 값 블록을 로봇의 팔 순서대로 잇는다. 팔이 하나면 `(7,)`, 둘이면 `(14,)`
+- required state: float32, 팔마다 `2n + 8`개 값 블록을 잇는다 (n = 팔당 관절 수).
+  Franka `(22,)`, UR5e `(20,)`, SO-101 `(18,)`, OpenArm `(44,)`
 - default observations: `state + front`
 - haptic modes: `NONE`, `BODY_COLLISION`, `GRASP_HOLD`
 - haptic `intensity`: finite normalized `[0, 1]`; `NONE=0`, active mode는 `(0, 1]`
@@ -52,9 +53,14 @@ Reliable WSS control과 authenticated UDP data plane의 전체 순서는
 
 ## Action ordering
 
+팔 하나의 블록:
+
 ```text
 [dx, dy, dz, drx, dry, drz, gripper]
 ```
+
+팔이 둘인 로봇(`OpenArm-v0`)은 `left` 블록 뒤에 `right` 블록이 온다. action id는
+`telephone.cartesian_corrective.multi_arm.v1`이고 필드 이름 앞에 `left.`/`right.`가 붙는다.
 
 - translation: current EE to target error, robot base frame, meter
 - rotation: rotvec of `R_target @ R_current.T`, robot base frame, radian
@@ -62,13 +68,17 @@ Reliable WSS control과 authenticated UDP data plane의 전체 순서는
 
 ## State ordering
 
+관절이 n개인 팔 하나의 블록(Franka는 n = 7):
+
 ```text
-0:7    arm_joint_position        rad
-7:14   arm_joint_velocity        rad/s
-14:17  ee_position_base          m
-17:21  ee_quaternion_xyzw         unit quaternion
-21:22  gripper_state              [0, 1]
+0:n          arm_joint_position        rad
+n:2n         arm_joint_velocity        rad/s
+2n:2n+3      ee_position_base          m
+2n+3:2n+7    ee_quaternion_xyzw        unit quaternion
+2n+7:2n+8    gripper_state             [0, 1]
 ```
+
+팔이 둘이면 `left` 블록 뒤에 `right` 블록이 온다.
 
 ## Mock client definition
 

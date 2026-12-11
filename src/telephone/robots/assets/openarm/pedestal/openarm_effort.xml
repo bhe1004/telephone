@@ -1,0 +1,15 @@
+<!--
+Telephone entry point for the OpenArm v2 pedestal with direct arm torque.
+Same composition as upstream pedestal/pedestal_effort.xml, without the floor,
+lights and keyframe: Telephone's task scene provides those.
+-->
+<mujoco model="openarm_v20_pedestal_telephone">
+  <option timestep="0.001" integrator="implicitfast" cone="elliptic" impratio="10" noslip_iterations="3" />
+  <asset>
+    <model name="arm_pedestal" file="assembly.xml"/>
+  </asset>
+  <worldbody>
+    <attach model="arm_pedestal" prefix=""/>
+  </worldbody>
+  <include file="../components/actuators/effort.xml" />
+</mujoco>

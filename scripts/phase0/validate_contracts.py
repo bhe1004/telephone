@@ -62,17 +62,59 @@ def assert_unit_quaternion(quaternion: list[float], path: str) -> None:
         raise AssertionError(f"{path} norm must be approximately one, got {norm}")
 
 
+def _data_contract() -> dict[str, Any]:
+    return load_json(CONTRACT_ROOT / "data_contract.json")
+
+
+def _robot_entries() -> dict[str, dict[str, Any]]:
+    return {robot["id"]: robot for robot in _data_contract()["robots"]}
+
+
+def _state_block_size(joints: int) -> int:
+    return 2 * joints + 8
+
+
 def validate_data_contract() -> None:
-    contract = load_json(CONTRACT_ROOT / "data_contract.json")
+    contract = _data_contract()
     if contract["contract_version"] != 1:
         raise AssertionError("data contract version must be 1")
 
     action = contract["action"]
     state = contract["state"]
-    if action["dtype"] != "float32" or action["shape"] != [7]:
-        raise AssertionError("action contract must be float32 shape [7]")
-    if state["dtype"] != "float32" or state["shape"] != [22]:
-        raise AssertionError("state contract must be float32 shape [22]")
+    block = action["arm_block"]
+    if action["dtype"] != "float32" or block["shape"] != [7]:
+        raise AssertionError("action arm block must be float32 shape [7]")
+    if state["dtype"] != "float32":
+        raise AssertionError("state must be float32")
+
+    cursor = 0
+    for field in block["fields"]:
+        start, stop = field["slice"]
+        if start != cursor or stop <= start:
+            raise AssertionError(f"action fields are not contiguous at {field['name']}")
+        cursor = stop
+    if cursor != block["shape"][0]:
+        raise AssertionError("action fields do not fill the arm block")
+
+    fixed_state = sum(
+        field["length"] for field in state["arm_block_fields"] if field["length"] != "n"
+    )
+    joint_fields = sum(1 for field in state["arm_block_fields"] if field["length"] == "n")
+    if (joint_fields, fixed_state) != (2, 8):
+        raise AssertionError("state arm block must be 2n + 8 values")
+
+    seen = set()
+    for robot in contract["robots"]:
+        if robot["id"] in seen:
+            raise AssertionError(f"robot {robot['id']} is listed twice")
+        seen.add(robot["id"])
+        arms = robot["arms"]
+        if not arms or len(set(arms)) != len(arms):
+            raise AssertionError(f"robot {robot['id']} needs distinct arm names")
+        if robot["action_shape"] != [7 * len(arms)]:
+            raise AssertionError(f"robot {robot['id']} action shape must be 7 per arm")
+        if robot["state_shape"] != [_state_block_size(robot["joints_per_arm"]) * len(arms)]:
+            raise AssertionError(f"robot {robot['id']} state shape must be 2n + 8 per arm")
 
     automatic = contract["automatic_dataset_fields"]
     if automatic["timestamp"]["dtype"] != "float32":
@@ -87,23 +129,32 @@ def validate_data_contract() -> None:
     if success["dtype"] != "bool" or success["shape"] != [1]:
         raise AssertionError("success must be bool shape [1]")
 
-    for name, item in (("action", action), ("state", state)):
-        cursor = 0
-        for field in item["fields"]:
-            start, stop = field["slice"]
-            if start != cursor or stop <= start:
-                raise AssertionError(f"{name} fields are not contiguous at {field['name']}")
-            cursor = stop
-        if cursor != item["shape"][0]:
-            raise AssertionError(f"{name} fields do not fill declared shape")
-
 
 def validate_data_sample(instance: dict[str, Any]) -> None:
     assert_finite(instance)
+    robot = _robot_entries().get(instance["robot"])
+    if robot is None:
+        raise AssertionError(f"unknown robot {instance['robot']!r}")
+    action = instance["action"]
     state = instance["observation"]["observation.state"]
-    assert_unit_quaternion(state[17:21], "$.observation.observation.state[17:21]")
-    if not 0.0 <= state[21] <= 1.0:
-        raise AssertionError("state gripper value must be in [0, 1]")
+    if [len(action)] != robot["action_shape"]:
+        raise AssertionError(f"action must have shape {robot['action_shape']}")
+    if [len(state)] != robot["state_shape"]:
+        raise AssertionError(f"state must have shape {robot['state_shape']}")
+    joints = robot["joints_per_arm"]
+    block = _state_block_size(joints)
+    for index, arm in enumerate(robot["arms"]):
+        gripper_target = action[7 * index + 6]
+        if not 0.0 <= gripper_target <= 1.0:
+            raise AssertionError(f"{arm} gripper target must be in [0, 1]")
+        base = index * block
+        quaternion = base + 2 * joints + 3
+        assert_unit_quaternion(
+            state[quaternion : quaternion + 4],
+            f"$.observation.observation.state[{quaternion}:{quaternion + 4}]",
+        )
+        if not 0.0 <= state[base + block - 1] <= 1.0:
+            raise AssertionError(f"{arm} state gripper value must be in [0, 1]")
 
 
 def validate_runtime_catalog(instance: dict[str, Any]) -> None:
@@ -113,6 +164,7 @@ def validate_runtime_catalog(instance: dict[str, Any]) -> None:
     if not pairs <= {(environment, robot) for environment in environments for robot in robots}:
         raise AssertionError("compatible pair references an unknown environment or robot")
 
+    contract_robots = _robot_entries()
     catalog_pairs = set()
     for item in instance["observations_by_pair"]:
         pair = (item["environment"], item["robot"])
@@ -121,7 +173,10 @@ def validate_runtime_catalog(instance: dict[str, Any]) -> None:
         state = options.get("state")
         if state is None or not state["required"] or not state["default"]:
             raise AssertionError("every supported pair must expose required/default state")
-        if state["dataset_key"] != "observation.state" or state["shape"] != [22]:
+        robot = contract_robots.get(item["robot"])
+        if robot is None:
+            raise AssertionError(f"robot {item['robot']} is missing from the data contract")
+        if state["dataset_key"] != "observation.state" or state["shape"] != robot["state_shape"]:
             raise AssertionError("state catalog entry does not match data contract")
     if catalog_pairs != pairs:
         raise AssertionError("observation catalogs and compatible pairs must match exactly")

@@ -9,7 +9,7 @@ from typing import Any
 
 from telephone.datasets.recorder import ActiveTimeRecorder
 from telephone.envs.base.environment import TelephoneEnvironment
-from telephone.errors import LifecycleError, TransportError
+from telephone.errors import ConfigurationError, LifecycleError, TransportError
 from telephone.teleop.action_adapter import PhoneActionAdapter, PhoneActionConfig
 from telephone.teleop.camera_setup import CameraPreview, CameraSetupController
 from telephone.teleop.runner import TeleopRunner, TeleopRunnerConfig
@@ -49,6 +49,13 @@ class UdpTeleopRuntime:
         camera_preview_factory: Callable[[TelephoneEnvironment], CameraPreview] = CameraPreview,
         config: UdpTeleopRuntimeConfig | None = None,
     ) -> None:
+        arms = tuple(getattr(environment, "arm_names", lambda: ())())
+        if len(arms) > 1:
+            raise ConfigurationError(
+                "The native app drives one arm; this robot has "
+                f"{len(arms)} ({', '.join(arms)}).",
+                hint="Use `telephone webxr --robot ...`, which gives each arm its own phone.",
+            )
         self.config = UdpTeleopRuntimeConfig() if config is None else config
         self.environment = environment
         self._require_camera_configuration = bool(require_camera_configuration)

@@ -14,8 +14,13 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
 def test_builtin_catalog_is_stable_and_pair_filtered() -> None:
     assert "LiftCube-v0" in telephone.list_environments()
-    assert telephone.list_robots() == ("Franka-v0",)
-    assert telephone.list_robots(environment="LiftCube-v0") == ("Franka-v0",)
+    assert telephone.list_robots() == ("Franka-v0", "OpenArm-v0", "SO101-v0", "UR5e-v0")
+    assert telephone.list_robots(environment="LiftCube-v0") == (
+        "Franka-v0",
+        "OpenArm-v0",
+        "SO101-v0",
+        "UR5e-v0",
+    )
     observations = telephone.list_observations(environment="LiftCube-v0", robot="Franka-v0")
     assert [item["id"] for item in observations] == ["state", "front", "side", "top"]
     assert observations[0]["required"] is True

@@ -19,27 +19,26 @@ from telephone.envs.base.observation import select_observations, validate_observ
 from telephone.envs.base.rendering import RendererManager
 from telephone.envs.base.specs import ActionSpec
 from telephone.envs.base.validation import validate_action, validate_render_mode
+from telephone.envs.task.lift_cube.layout import layout_for
 from telephone.envs.task.lift_cube.observations import (
     CAMERA_OPTION_BY_ID,
-    LIFT_CUBE_OBSERVATIONS,
-    STATE_OPTION,
-    STATE_SCHEMA,
     build_robot_state,
+    joints_per_arm,
+    lift_cube_observations,
+    state_schema,
 )
 from telephone.envs.task.lift_cube.scene import LiftCubeScene
 from telephone.errors import ConfigurationError
 from telephone.haptics.contact import MujocoContactMonitor
 from telephone.haptics.state import ContactForces
-from telephone.robots.base import MujocoRobotRuntime
+from telephone.robots.base import MujocoRobotRuntime, robot_arms
 from telephone.robots.registry import RobotRegistry
 
 
 class LiftCubeEnvironment(MujocoCameraMixin, TelephoneEnvironment):
     camera_option_by_id = CAMERA_OPTION_BY_ID
     camera_owner_name = "LiftCube"
-    state_option = STATE_OPTION
     environment_id = "LiftCube-v0"
-    action_spec = ActionSpec()
 
     def __init__(
         self,
@@ -66,26 +65,47 @@ class LiftCubeEnvironment(MujocoCameraMixin, TelephoneEnvironment):
         if not isinstance(terminate_on_success, bool):
             raise ConfigurationError("terminate_on_success must be a boolean.")
         self.terminate_on_success = terminate_on_success
-        self.observation_spec = select_observations(LIFT_CUBE_OBSERVATIONS, observations)
-        self.scene = LiftCubeScene(render_mode=self.render_mode)
+        registration = robot_registry.get(robot_id)
+        if registration.model is None:
+            raise TypeError(
+                f"LiftCube needs a MuJoCo-backed robot runtime; {robot_id!r} registers no MuJoCo model."
+            )
+        description = registration.description
+        catalog = lift_cube_observations(description)
+        self.state_option = catalog[0]
+        self.observation_spec = select_observations(catalog, observations)
+        self.layout = layout_for(robot_id)
+        self.scene = LiftCubeScene(
+            render_mode=self.render_mode, layout=self.layout, robot=registration.model()
+        )
         robot = robot_registry.create(robot_id, model=self.scene.model, data=self.scene.data)
-        if not isinstance(robot, MujocoRobotRuntime):
+        try:
+            arms = robot_arms(robot)
+        except TypeError as error:
             raise TypeError(
                 f"LiftCube needs a MuJoCo-backed robot runtime; {robot_id!r} created "
                 f"{type(robot).__name__}."
-            )
+            ) from error
         self.robot = robot
-        geometry = self.robot.contact_geometry
-        self.contact_monitor = MujocoContactMonitor(
-            model=self.scene.model,
-            data=self.scene.data,
-            robot_base_body_id=geometry.robot_base_body_id,
-            left_finger_body_id=geometry.left_finger_body_id,
-            right_finger_body_id=geometry.right_finger_body_id,
-            graspable_body_ids={self.scene.cube_body_id},
-        )
+        #: Each arm by name, in action order. A single-arm robot has one, ``arm``.
+        self.arms: dict[str, MujocoRobotRuntime] = arms
+        self.action_spec = ActionSpec.for_arms(tuple(arms))
+        self._state_schema = state_schema(tuple(arms), joints_per_arm(description))
+        self.contact_monitors = {
+            name: MujocoContactMonitor.for_geometry(
+                model=self.scene.model,
+                data=self.scene.data,
+                geometry=arm.contact_geometry,
+                graspable_body_ids={self.scene.cube_body_id},
+            )
+            for name, arm in arms.items()
+        }
+        self.contact_monitor = next(iter(self.contact_monitors.values()))
         self.controller_id = validate_controller_id(controller)
-        self.controller = build_arm_controller(self.controller_id, self.robot)
+        self.controllers = {
+            name: build_arm_controller(self.controller_id, arm) for name, arm in arms.items()
+        }
+        self.controller = next(iter(self.controllers.values()))
         self.renderer = RendererManager(
             self.scene.model,
             self.scene.data,
@@ -101,7 +121,7 @@ class LiftCubeEnvironment(MujocoCameraMixin, TelephoneEnvironment):
         self._episode_steps = 0
         self._episode_index = -1
         self._cube_initial_position = np.zeros(3, dtype=np.float64)
-        self._contact_forces = ContactForces()
+        self._contact_forces = {name: ContactForces() for name in arms}
 
     def reset(
         self,
@@ -124,13 +144,15 @@ class LiftCubeEnvironment(MujocoCameraMixin, TelephoneEnvironment):
         rng = self._begin_reset(seed)
         self.scene.reset()
         self.robot.reset()
-        self.controller.reset()
+        for arm_controller in self.controllers.values():
+            arm_controller.reset()
+        layout = self.layout
         cube_position = (
             np.array(
                 [
-                    rng.uniform(0.48, 0.56),
-                    rng.uniform(-0.08, 0.08),
-                    0.431,
+                    rng.uniform(*layout.spawn_x),
+                    rng.uniform(*layout.spawn_y),
+                    layout.cube_rest_z,
                 ],
                 dtype=np.float64,
             )
@@ -140,33 +162,32 @@ class LiftCubeEnvironment(MujocoCameraMixin, TelephoneEnvironment):
         self.scene.set_cube_pose(cube_position)
         self.scene.forward()
         self._cube_initial_position = cube_position.copy()
-        self.contact_monitor.begin_control_step()
-        self._contact_forces = ContactForces()
+        for monitor in self.contact_monitors.values():
+            monitor.begin_control_step()
+        self._contact_forces = {name: ContactForces() for name in self.arms}
         self._episode_steps = 0
         self._episode_index += 1
         observation = self._observation()
         return observation, self._info()
 
-    @staticmethod
-    def _validate_cube_position(requested: Any) -> np.ndarray:
+    def _validate_cube_position(self, requested: Any) -> np.ndarray:
+        layout = self.layout
         position = np.asarray(requested, dtype=np.float64)
         if position.shape != (3,) or not np.all(np.isfinite(position)):
             raise ConfigurationError("cube_position must be three finite XYZ values.")
-        if not (0.43 <= position[0] <= 0.61 and -0.15 <= position[1] <= 0.15):
+        (x_min, x_max), (y_min, y_max) = layout.allowed_x, layout.allowed_y
+        if not (x_min <= position[0] <= x_max and y_min <= position[1] <= y_max):
             raise ConfigurationError("cube_position must remain on the LiftCube table workspace.")
-        if not np.isclose(position[2], 0.431, atol=1e-6):
-            raise ConfigurationError("cube_position z must be 0.431 m on the table surface.")
+        if not np.isclose(position[2], layout.cube_rest_z, atol=1e-6):
+            raise ConfigurationError(
+                f"cube_position z must be {layout.cube_rest_z:.3f} m on the table surface."
+            )
         return position.copy()
 
     def step(self, action: Any) -> StepResult:
         self._ensure_can_step()
         validated = validate_action(action, self.action_spec)
-        self.contact_monitor.begin_control_step()
-        controller_info = self.controller.apply(
-            validated,
-            physics_step_callback=self.contact_monitor.observe_physics_step,
-        )
-        self._contact_forces = self.contact_monitor.finish_control_step()
+        controller_info = self._drive_arms(validated)
         self._episode_steps += 1
         terminated = self.terminate_on_success and self.is_success()
         truncated = (
@@ -179,6 +200,44 @@ class LiftCubeEnvironment(MujocoCameraMixin, TelephoneEnvironment):
         info = {**self._info(), **validated.info, **controller_info}
         reward = 1.0 if self.is_success() else 0.0
         return observation, reward, terminated, truncated, info
+
+    def _drive_arms(self, validated: Any) -> dict[str, Any]:
+        """Run one control step on every arm and collect each arm's contacts."""
+        import mujoco
+
+        for monitor in self.contact_monitors.values():
+            monitor.begin_control_step()
+
+        def observe_contacts() -> None:
+            for monitor in self.contact_monitors.values():
+                monitor.observe_physics_step()
+
+        if len(self.controllers) == 1:
+            info = self.controller.apply(validated, physics_step_callback=observe_contacts)
+        else:
+            controllers = list(self.controllers.values())
+            for arm_controller, arm_action in zip(controllers, validated.arm_actions(), strict=True):
+                arm_controller.begin(arm_action)
+            for step_index in range(self.controller.config.physics_steps_per_action):
+                for arm_controller in controllers:
+                    arm_controller.physics_step(step_index)
+                mujoco.mj_step(self.scene.model, self.scene.data)
+                for arm_controller in controllers:
+                    arm_controller.after_physics_step(step_index)
+                observe_contacts()
+            info = {}
+            warnings = []
+            for name, arm_controller in self.controllers.items():
+                arm_info = arm_controller.finish()
+                warnings.append(arm_info.get("controller_warning", "none"))
+                info.update({f"{name}.{key}": value for key, value in arm_info.items()})
+            # The first arm in trouble, for consumers that read one warning.
+            info["controller_warning"] = next((item for item in warnings if item != "none"), "none")
+            info["physics_steps"] = self.controller.config.physics_steps_per_action
+        self._contact_forces = {
+            name: monitor.finish_control_step() for name, monitor in self.contact_monitors.items()
+        }
+        return info
 
     def observe(self) -> Observation:
         self._ensure_observable()
@@ -213,11 +272,28 @@ class LiftCubeEnvironment(MujocoCameraMixin, TelephoneEnvironment):
         self._mark_closed()
 
     def get_ee_pose(self) -> dict[str, np.ndarray]:
+        """The tool pose; a bimanual robot's arms are concatenated in arm order."""
         self._ensure_observable()
         return {
             "position": self.robot.ee_position().astype(np.float32),
             "quaternion_xyzw": self.robot.ee_quaternion_xyzw().astype(np.float32),
         }
+
+    def get_arm_ee_pose(self, arm: str) -> dict[str, np.ndarray]:
+        self._ensure_observable()
+        runtime = self._arm(arm)
+        return {
+            "position": runtime.ee_position().astype(np.float32),
+            "quaternion_xyzw": runtime.ee_quaternion_xyzw().astype(np.float32),
+        }
+
+    def _arm(self, arm: str) -> MujocoRobotRuntime:
+        try:
+            return self.arms[arm]
+        except KeyError as error:
+            raise ConfigurationError(
+                f"{self.robot_id} has no arm {arm!r}.", hint=f"Arms: {list(self.arms)}."
+            ) from error
 
     def get_robot_state(self) -> np.ndarray:
         self._ensure_observable()
@@ -234,19 +310,47 @@ class LiftCubeEnvironment(MujocoCameraMixin, TelephoneEnvironment):
             "success": self.is_success(),
         }
 
-    def get_contact_forces(self) -> ContactForces:
+    def get_contact_forces(self, arm: str | None = None) -> ContactForces:
+        """Contacts of one arm, or of all arms merged (peak body force) when ``arm`` is None."""
         self._ensure_observable()
-        return self._contact_forces
+        if arm is not None:
+            self._arm(arm)
+            return self._contact_forces[arm]
+        if len(self._contact_forces) == 1:
+            return next(iter(self._contact_forces.values()))
+        forces = tuple(self._contact_forces.values())
+        return ContactForces(
+            body_force_n=max(item.body_force_n for item in forces),
+            grasp_contacts=tuple(contact for item in forces for contact in item.grasp_contacts),
+        )
 
-    def get_disturbance(self) -> DisturbanceEstimate:
+    def get_disturbance(self, arm: str | None = None) -> DisturbanceEstimate:
+        """One arm's external-force estimate, or the largest valid one when ``arm`` is None."""
         self._ensure_observable()
-        return self.controller.disturbance
+        if arm is not None:
+            self._arm(arm)
+            return self.controllers[arm].disturbance
+        estimates = [item.disturbance for item in self.controllers.values()]
+        valid = [item for item in estimates if item.valid]
+        return max(valid, key=lambda item: item.force_n) if valid else estimates[0]
 
     def zero_action(self) -> np.ndarray:
+        """Hold every arm where it is, with each gripper at its current state."""
         self._ensure_observable()
-        action = np.zeros(7, dtype=np.float32)
-        action[6] = self.robot.gripper_state()
+        action = np.zeros(self.action_spec.shape, dtype=np.float32)
+        for index, arm in zip(self.action_spec.gripper_indices, self.arms.values(), strict=True):
+            action[index] = arm.gripper_state()
         return action
+
+    def arm_names(self) -> tuple[str, ...]:
+        return tuple(self.arms)
+
+    @property
+    def state_gripper_indices(self) -> tuple[int, ...]:
+        """Where each arm's gripper state sits in ``observation.state``, in arm order."""
+        return tuple(
+            field.start for field in self._state_schema if field.name.endswith("gripper_state")
+        )
 
     def is_success(self) -> bool:
         self._ensure_observable()
@@ -265,6 +369,7 @@ class LiftCubeEnvironment(MujocoCameraMixin, TelephoneEnvironment):
             "control_frequency_hz": 30,
             "physics_frequency_hz": 600,
             "physics_steps_per_action": self.controller.config.physics_steps_per_action,
+            "arms": list(self.arms),
             "controller": controller_metadata(self.controller_id, self.controller),
             "initial_robot_qpos": self.robot.pinocchio_configuration().tolist(),
             "initial_cube_position": self._cube_initial_position.tolist(),
@@ -273,11 +378,12 @@ class LiftCubeEnvironment(MujocoCameraMixin, TelephoneEnvironment):
                 "shape": list(self.action_spec.shape),
                 "dtype": self.action_spec.dtype.name,
                 "fields": list(self.action_spec.fields),
+                "arms": list(self.action_spec.arms),
                 "max_translation_norm_m": self.action_spec.max_translation_norm_m,
                 "max_rotation_norm_rad": self.action_spec.max_rotation_norm_rad,
             },
             "observations": [option.as_dict() for option in self.observation_spec],
-            "state_schema": [field.__dict__.copy() for field in STATE_SCHEMA],
+            "state_schema": [field.__dict__.copy() for field in self._state_schema],
             "cameras": cameras,
             **({"camera": cameras[0]} if cameras else {}),
         }
@@ -296,13 +402,8 @@ class LiftCubeEnvironment(MujocoCameraMixin, TelephoneEnvironment):
         """Settle the reset state for 0.1 s without consuming dataset frames."""
         self._ensure_observable()
         action = validate_action(self.zero_action(), self.action_spec)
-        self.contact_monitor.begin_control_step()
         for _ in range(3):
-            self.controller.apply(
-                action,
-                physics_step_callback=self.contact_monitor.observe_physics_step,
-            )
-        self._contact_forces = self.contact_monitor.finish_control_step()
+            self._drive_arms(action)
         self._episode_steps = 0
         return self._observation()
 

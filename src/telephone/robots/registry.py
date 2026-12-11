@@ -8,6 +8,7 @@ from typing import Any
 
 from telephone.errors import RegistryError
 from telephone.robots.base import RobotDescription, RobotRuntime
+from telephone.robots.models import RobotModelFactory
 
 RobotFactory = Callable[..., RobotRuntime]
 
@@ -16,6 +17,9 @@ RobotFactory = Callable[..., RobotRuntime]
 class RobotRegistration:
     description: RobotDescription
     factory: RobotFactory
+    #: Builds the robot-only MuJoCo spec a task scene attaches. None for a robot
+    #: whose factory brings its own model (or drives hardware).
+    model: RobotModelFactory | None = None
 
 
 class RobotRegistry:

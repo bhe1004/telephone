@@ -20,6 +20,12 @@ class ValidatedAction:
     rotation_error: np.ndarray
     gripper_target: float
     info: dict[str, float | bool]
+    #: The per-arm blocks of a multi-arm action, in arm order; a single-arm
+    #: action is its own only block.
+    arms: tuple[ValidatedAction, ...] = ()
+
+    def arm_actions(self) -> tuple[ValidatedAction, ...]:
+        return self.arms if self.arms else (self,)
 
 
 def validate_render_mode(render_mode: str | None) -> str | None:
@@ -36,23 +42,50 @@ def _clip_vector_norm(vector: np.ndarray, maximum: float) -> tuple[np.ndarray, f
     return vector * (maximum / norm), norm, True
 
 
+def _action_hint(spec: ActionSpec) -> str:
+    block = "[dx, dy, dz, drx, dry, drz, gripper]"
+    if len(spec.arms) == 1:
+        return f"Use {block}."
+    return f"Use one {block} block per arm, in the order {', '.join(spec.arms)}."
+
+
 def validate_action(action: Any, spec: ActionSpec) -> ValidatedAction:
     try:
         value = np.asarray(action, dtype=np.float64)
     except (TypeError, ValueError) as error:
         raise ActionValidationError(
-            "Action must be convertible to a numeric array with shape (7,).",
-            hint="Use [dx, dy, dz, drx, dry, drz, gripper].",
+            f"Action must be convertible to a numeric array with shape {spec.shape}.",
+            hint=_action_hint(spec),
         ) from error
 
     if value.shape != spec.shape:
         raise ActionValidationError(
             f"Action shape must be {spec.shape}, got {value.shape}.",
-            hint="Use [dx, dy, dz, drx, dry, drz, gripper].",
+            hint=_action_hint(spec),
         )
     if not np.all(np.isfinite(value)):
         raise ActionValidationError("Action contains NaN or infinite values.")
+    if len(spec.arms) > 1:
+        blocks = tuple(_validate_arm_block(value[spec.arm_slice(arm)], spec) for arm in spec.arms)
+        combined = np.concatenate([block.value for block in blocks]).astype(spec.dtype, copy=False)
+        combined.setflags(write=False)
+        info: dict[str, float | bool] = {
+            "action_clipped": any(bool(block.info["action_clipped"]) for block in blocks)
+        }
+        for arm, block in zip(spec.arms, blocks, strict=True):
+            info.update({f"{arm}.{key}": item for key, item in block.info.items()})
+        return ValidatedAction(
+            value=combined,
+            translation_error=blocks[0].translation_error,
+            rotation_error=blocks[0].rotation_error,
+            gripper_target=blocks[0].gripper_target,
+            info=info,
+            arms=blocks,
+        )
+    return _validate_arm_block(value, spec)
 
+
+def _validate_arm_block(value: np.ndarray, spec: ActionSpec) -> ValidatedAction:
     translation, translation_norm, translation_clipped = _clip_vector_norm(
         value[:3].copy(), spec.max_translation_norm_m
     )

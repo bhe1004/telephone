@@ -74,11 +74,17 @@ class WebXRTeleopSession:
         recording_enabled: bool = False,
         config: WebXRSessionConfig | None = None,
         clock_ns: Callable[[], int] = time.monotonic_ns,
+        arm: str | None = None,
     ) -> None:
         if not session_id or not access_token:
             raise ValueError("session_id and access_token must be non-empty.")
         self.session_id = session_id
+        self.arm = arm
         self._access_token = access_token
+        # A bimanual session serves one phone per arm from a single server: the
+        # first arm's session runs it (the host) and the others attach as peers.
+        self._host: WebXRTeleopSession | None = None
+        self._peers: list[WebXRTeleopSession] = []
         self.recording_enabled = bool(recording_enabled)
         self.config = WebXRSessionConfig() if config is None else config
         self._clock_ns = clock_ns
@@ -116,13 +122,35 @@ class WebXRTeleopSession:
         self._latest_settings_status: dict[str, Any] | None = None
         self._session_info: dict[str, Any] | None = None
 
+    def attach_peer(self, peer: WebXRTeleopSession) -> None:
+        """Serve ``peer``'s phone from this session's server, told apart by its token."""
+        if peer is self or peer._host is not None or peer._peers:
+            raise ValueError("A peer must be a fresh session of its own.")
+        if any(hmac.compare_digest(peer._access_token, item._access_token) for item in self._sessions()):
+            raise ValueError("Each phone needs its own access token.")
+        with self._lock:
+            if self._thread is not None:
+                raise TransportError("Attach every phone before starting the WebXR server.")
+            peer._host = self
+            self._peers.append(peer)
+
+    def _sessions(self) -> tuple[WebXRTeleopSession, ...]:
+        return (self, *self._peers)
+
+    def _event_loop(self) -> asyncio.AbstractEventLoop | None:
+        return self._host._loop if self._host is not None else self._loop
+
     @property
     def running(self) -> bool:
+        if self._host is not None:
+            return self._host.running
         with self._lock:
             return self._thread is not None and self._thread.is_alive()
 
     @property
     def bound_address(self) -> tuple[str, int]:
+        if self._host is not None:
+            return self._host.bound_address
         with self._lock:
             if self._bound_port is None:
                 raise TransportError("WebXR session has not started.")
@@ -141,6 +169,8 @@ class WebXRTeleopSession:
         return f"{base_url}{separator}token={self._access_token}{record}"
 
     def start(self) -> None:
+        if self._host is not None:
+            return  # the host's server carries this phone
         with self._lock:
             if self._thread is not None:
                 return
@@ -160,6 +190,8 @@ class WebXRTeleopSession:
             raise TransportError("Could not start the WebXR server.") from error
 
     def stop(self) -> None:
+        if self._host is not None:
+            return  # stopped with the host's server
         with self._lock:
             loop = self._loop
             thread = self._thread
@@ -173,6 +205,11 @@ class WebXRTeleopSession:
             self._thread = None
             self._loop = None
             self._runner = None
+        for session in self._sessions():
+            session._clear_connection_state()
+
+    def _clear_connection_state(self) -> None:
+        with self._lock:
             self._websocket = None
             self._bound_port = None
             self._last_received_ns = None
@@ -213,7 +250,7 @@ class WebXRTeleopSession:
             if state.feedback_seq <= self._last_feedback_seq:
                 raise TransportError("Haptic feedback sequence must increase monotonically.")
             self._last_feedback_seq = state.feedback_seq
-            loop = self._loop
+            loop = self._event_loop()
         payload = state.as_payload()
         payload["type"] = "haptic_state"
         if loop is not None and loop.is_running():
@@ -224,7 +261,7 @@ class WebXRTeleopSession:
             return
         with self._lock:
             self._latest_recording_status = dict(payload)
-            loop = self._loop
+            loop = self._event_loop()
         if loop is not None and loop.is_running():
             asyncio.run_coroutine_threadsafe(self._send_feedback(payload), loop)
 
@@ -232,7 +269,7 @@ class WebXRTeleopSession:
         """Forward the runner's safety state and reason so the phone can show it."""
         with self._lock:
             self._latest_teleop_status = dict(payload)
-            loop = self._loop
+            loop = self._event_loop()
         if loop is not None and loop.is_running():
             asyncio.run_coroutine_threadsafe(self._send_feedback(dict(payload)), loop)
 
@@ -241,7 +278,7 @@ class WebXRTeleopSession:
         with self._lock:
             # A replay must not re-acknowledge an old request or repeat its error.
             self._latest_settings_status = {**payload, "ack_seq": None, "error": None}
-            loop = self._loop
+            loop = self._event_loop()
         if loop is not None and loop.is_running():
             asyncio.run_coroutine_threadsafe(self._send_feedback(dict(payload)), loop)
 
@@ -250,7 +287,7 @@ class WebXRTeleopSession:
         message = {**payload, "type": "session_info"}
         with self._lock:
             self._session_info = message
-            loop = self._loop
+            loop = self._event_loop()
         if loop is not None and loop.is_running():
             asyncio.run_coroutine_threadsafe(self._send_feedback(dict(message)), loop)
 
@@ -293,7 +330,7 @@ class WebXRTeleopSession:
         }
         with self._lock:
             self._latest_camera_setup_status = payload
-            loop = self._loop
+            loop = self._event_loop()
         if loop is not None and loop.is_running():
             asyncio.run_coroutine_threadsafe(self._send_feedback(payload), loop)
 
@@ -642,7 +679,7 @@ class WebXRTeleopSession:
             self._bound_port = int(server.sockets[0].getsockname()[1])
 
     async def _handle_index(self, request: web.Request) -> web.StreamResponse:
-        if not self._authorized(request):
+        if self._session_for(request) is None:
             raise web.HTTPForbidden(text="Invalid or missing Telephone QR token.")
         page = (
             resources.files("telephone.transports.static").joinpath("webxr.html").read_text(encoding="utf-8")
@@ -650,8 +687,12 @@ class WebXRTeleopSession:
         return web.Response(text=page, content_type="text/html")
 
     async def _handle_websocket(self, request: web.Request) -> web.StreamResponse:
-        if not self._authorized(request):
+        session = self._session_for(request)
+        if session is None:
             raise web.HTTPForbidden(text="Invalid or missing Telephone QR token.")
+        return await session._serve_websocket(request)
+
+    async def _serve_websocket(self, request: web.Request) -> web.StreamResponse:
         with self._lock:
             if self._websocket is not None:
                 raise web.HTTPConflict(text="A phone is already connected to this session.")
@@ -697,8 +738,15 @@ class WebXRTeleopSession:
             self._publish_disconnected()
         return ws
 
-    def _authorized(self, request: web.Request) -> bool:
-        return hmac.compare_digest(request.query.get("token", ""), self._access_token)
+    def _session_for(self, request: web.Request) -> WebXRTeleopSession | None:
+        """The session whose phone holds this request's token, if any."""
+        token = request.query.get("token", "")
+        found = None
+        for session in self._sessions():
+            # Compare against every token so timing does not reveal which matched.
+            if hmac.compare_digest(token, session._access_token):
+                found = session
+        return found
 
     async def _send_feedback(self, payload: dict[str, Any]) -> None:
         with self._lock:

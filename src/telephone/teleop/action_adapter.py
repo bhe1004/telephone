@@ -179,6 +179,10 @@ class PhoneActionAdapter:
             self.reason = "emergency_stop_latched"
         environment.zero_action()
 
+    def latch_emergency_stop(self) -> None:
+        """Stop as if this phone's stop button was pressed (another phone's was)."""
+        self._emergency_stop_latched = True
+
     def clear_emergency_stop(self) -> None:
         self._emergency_stop_latched = False
         self._require_clutch_release = True
