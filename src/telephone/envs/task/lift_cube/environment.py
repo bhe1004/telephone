@@ -6,8 +6,13 @@ from typing import Any
 
 import numpy as np
 
-from telephone.control.cartesian_controller import CartesianController
 from telephone.control.disturbance import DisturbanceEstimate
+from telephone.control.selection import (
+    DEFAULT_CONTROLLER,
+    build_arm_controller,
+    controller_metadata,
+    validate_controller_id,
+)
 from telephone.envs.base.environment import Observation, StepResult, TelephoneEnvironment
 from telephone.envs.base.mujoco_cameras import MujocoCameraMixin
 from telephone.envs.base.observation import select_observations, validate_observation
@@ -25,6 +30,7 @@ from telephone.envs.task.lift_cube.scene import LiftCubeScene
 from telephone.errors import ConfigurationError
 from telephone.haptics.contact import MujocoContactMonitor
 from telephone.haptics.state import ContactForces
+from telephone.robots.base import MujocoRobotRuntime
 from telephone.robots.registry import RobotRegistry
 
 
@@ -44,6 +50,7 @@ class LiftCubeEnvironment(MujocoCameraMixin, TelephoneEnvironment):
         render_mode: str | None = None,
         max_episode_steps: int | None = 250,
         terminate_on_success: bool = True,
+        controller: str = DEFAULT_CONTROLLER,
     ) -> None:
         super().__init__()
         self.robot_id = robot_id
@@ -61,7 +68,13 @@ class LiftCubeEnvironment(MujocoCameraMixin, TelephoneEnvironment):
         self.terminate_on_success = terminate_on_success
         self.observation_spec = select_observations(LIFT_CUBE_OBSERVATIONS, observations)
         self.scene = LiftCubeScene(render_mode=self.render_mode)
-        self.robot = robot_registry.create(robot_id, model=self.scene.model, data=self.scene.data)
+        robot = robot_registry.create(robot_id, model=self.scene.model, data=self.scene.data)
+        if not isinstance(robot, MujocoRobotRuntime):
+            raise TypeError(
+                f"LiftCube needs a MuJoCo-backed robot runtime; {robot_id!r} created "
+                f"{type(robot).__name__}."
+            )
+        self.robot = robot
         geometry = self.robot.contact_geometry
         self.contact_monitor = MujocoContactMonitor(
             model=self.scene.model,
@@ -71,7 +84,8 @@ class LiftCubeEnvironment(MujocoCameraMixin, TelephoneEnvironment):
             right_finger_body_id=geometry.right_finger_body_id,
             graspable_body_ids={self.scene.cube_body_id},
         )
-        self.controller = CartesianController(self.robot)
+        self.controller_id = validate_controller_id(controller)
+        self.controller = build_arm_controller(self.controller_id, self.robot)
         self.renderer = RendererManager(
             self.scene.model,
             self.scene.data,
@@ -110,6 +124,7 @@ class LiftCubeEnvironment(MujocoCameraMixin, TelephoneEnvironment):
         rng = self._begin_reset(seed)
         self.scene.reset()
         self.robot.reset()
+        self.controller.reset()
         cube_position = (
             np.array(
                 [
@@ -250,6 +265,7 @@ class LiftCubeEnvironment(MujocoCameraMixin, TelephoneEnvironment):
             "control_frequency_hz": 30,
             "physics_frequency_hz": 600,
             "physics_steps_per_action": self.controller.config.physics_steps_per_action,
+            "controller": controller_metadata(self.controller_id, self.controller),
             "initial_robot_qpos": self.robot.pinocchio_configuration().tolist(),
             "initial_cube_position": self._cube_initial_position.tolist(),
             "action_spec": {

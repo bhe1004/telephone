@@ -9,9 +9,19 @@ from telephone.control.disturbance import (
     DisturbanceQuantizer,
     DisturbanceQuantizerConfig,
 )
+from telephone.control.selection import (
+    CONTROLLER_IDS,
+    DEFAULT_CONTROLLER,
+    ArmController,
+    build_arm_controller,
+)
 
 __all__ = [
+    "CONTROLLER_IDS",
+    "DEFAULT_CONTROLLER",
     "ActionSpec",
+    "ArmController",
+    "build_arm_controller",
     "CartesianController",
     "DisturbanceEstimate",
     "DisturbanceEstimator",

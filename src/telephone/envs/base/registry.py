@@ -22,6 +22,9 @@ class EnvironmentRegistration:
     compatible_robot_ids: frozenset[str]
     required_robot_capabilities: frozenset[str]
     observations: tuple[ObservationOption, ...]
+    #: Arm controllers the environment accepts through its ``controller`` keyword.
+    #: Empty means the environment picks its own and takes no such keyword.
+    controller_ids: frozenset[str] = frozenset()
 
 
 class EnvironmentRegistry:

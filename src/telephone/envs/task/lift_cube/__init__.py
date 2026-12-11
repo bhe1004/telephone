@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from telephone.control.selection import CONTROLLER_IDS
 from telephone.envs.base.registry import (
     EnvironmentRegistration,
     EnvironmentRegistry,
@@ -27,5 +28,6 @@ def register(registry: EnvironmentRegistry) -> None:
             compatible_robot_ids=frozenset({"Franka-v0"}),
             required_robot_capabilities=frozenset({"cartesian_pose_control", "parallel_gripper"}),
             observations=LIFT_CUBE_OBSERVATIONS,
+            controller_ids=frozenset(CONTROLLER_IDS),
         )
     )

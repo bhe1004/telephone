@@ -10,6 +10,16 @@ from telephone.teleop.safety import SafetyState
 SESSION_ID = "session-0123456789abcdef0123456789abcdef"
 
 
+def _geometry_config(**overrides) -> PhoneActionConfig:
+    """Mapping-only adapter: no smoothing or speed limits, so targets are exact."""
+    return PhoneActionConfig(
+        phone_to_robot_rotation=np.eye(3),
+        filter_enabled=False,
+        limit_setpoint_motion=False,
+        **overrides,
+    )
+
+
 class FakeEnvironment:
     def __init__(self) -> None:
         self.position = np.array([0.4, 0.0, 0.5], dtype=np.float64)
@@ -54,7 +64,7 @@ def _snapshot(
 
 def test_clutch_pose_is_cumulative_relative_target_not_per_step_delta() -> None:
     env = FakeEnvironment()
-    adapter = PhoneActionAdapter(PhoneActionConfig(phone_to_robot_rotation=np.eye(3), translation_scale=2.0))
+    adapter = PhoneActionAdapter(_geometry_config(translation_scale=2.0))
     adapter.reset(env)
 
     first = adapter.action(
@@ -123,7 +133,7 @@ def test_action_config_rejects_non_rotation_and_invalid_limits() -> None:
 
 def test_new_adapter_reset_discards_previous_clutch_reference_and_target() -> None:
     env = FakeEnvironment()
-    adapter = PhoneActionAdapter(PhoneActionConfig(phone_to_robot_rotation=np.eye(3)))
+    adapter = PhoneActionAdapter(_geometry_config())
     adapter.reset(env)
     adapter.action(
         _snapshot(packet_seq=0, pose_seq=0, position=(1.0, 0.0, 0.0)),
@@ -151,7 +161,7 @@ def test_phone_world_rotation_delta_is_applied_in_robot_base_frame() -> None:
     env = FakeEnvironment()
     half_sqrt = np.sqrt(0.5)
     env.quaternion = np.array([0.0, 0.0, half_sqrt, half_sqrt])
-    adapter = PhoneActionAdapter(PhoneActionConfig(phone_to_robot_rotation=np.eye(3)))
+    adapter = PhoneActionAdapter(_geometry_config())
     adapter.reset(env)
     adapter.action(_snapshot(packet_seq=0, pose_seq=0), env, timed_out=False)
 

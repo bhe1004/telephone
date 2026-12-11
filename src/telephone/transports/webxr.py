@@ -102,6 +102,7 @@ class WebXRTeleopSession:
         self._latest_recording_status: dict[str, Any] | None = None
         self._camera_configurations: deque[CameraConfigurationRequest] = deque()
         self._latest_camera_setup_status: dict[str, Any] | None = None
+        self._latest_teleop_status: dict[str, Any] | None = None
 
     @property
     def running(self) -> bool:
@@ -212,6 +213,14 @@ class WebXRTeleopSession:
             loop = self._loop
         if loop is not None and loop.is_running():
             asyncio.run_coroutine_threadsafe(self._send_feedback(payload), loop)
+
+    def send_teleop_status(self, payload: dict[str, Any]) -> None:
+        """Forward the runner's safety state and reason so the phone can show it."""
+        with self._lock:
+            self._latest_teleop_status = dict(payload)
+            loop = self._loop
+        if loop is not None and loop.is_running():
+            asyncio.run_coroutine_threadsafe(self._send_feedback(dict(payload)), loop)
 
     def drain_recording_commands(self) -> tuple[RecordingCommandRequest, ...]:
         with self._lock:
@@ -579,11 +588,14 @@ class WebXRTeleopSession:
             self._websocket = ws
             recording_status = self._latest_recording_status
             camera_setup_status = self._latest_camera_setup_status
+            teleop_status = self._latest_teleop_status
         self._publish_session_started()
         if recording_status is not None:
             await ws.send_json(recording_status)
         if camera_setup_status is not None:
             await ws.send_json(camera_setup_status)
+        if teleop_status is not None:
+            await ws.send_json(teleop_status)
         try:
             async for message in ws:
                 if message.type is not WSMsgType.TEXT:

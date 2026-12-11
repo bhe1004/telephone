@@ -40,7 +40,7 @@ from typing import Any
 
 import numpy as np
 
-from telephone.robots.base import RobotRuntime
+from telephone.robots.base import MujocoRobotRuntime
 
 
 @dataclass(frozen=True)
@@ -92,7 +92,7 @@ class DisturbanceEstimate:
 class DisturbanceEstimator:
     """Recover the external end-effector wrench from the impedance residual."""
 
-    def __init__(self, robot: RobotRuntime, config: DisturbanceEstimatorConfig | None = None) -> None:
+    def __init__(self, robot: MujocoRobotRuntime, config: DisturbanceEstimatorConfig | None = None) -> None:
         self.robot = robot
         self.config = DisturbanceEstimatorConfig() if config is None else config
         degrees_of_freedom = int(robot.model.nv)

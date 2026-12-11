@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 
+from telephone.control.selection import DEFAULT_CONTROLLER
 from telephone.datasets.lerobot_writer import recover_pending_episode
 from telephone.environment import make
 from telephone.errors import RecordingError
@@ -99,6 +100,14 @@ def replay_episode(
     seed = start.get("episode_seed", start.get("seed"))
     cube_position = start.get("initial_cube_position")
     reset_options = None if cube_position is None else {"cube_position": cube_position}
+    # Replay under the controller that recorded the episode; episodes recorded
+    # before the choice existed were all driven by the IK + joint PD controller.
+    recorded_controller = start.get("controller")
+    controller_id = (
+        recorded_controller.get("id", DEFAULT_CONTROLLER)
+        if isinstance(recorded_controller, dict)
+        else DEFAULT_CONTROLLER
+    )
     environment = make(
         environment=environment_id,
         robot=robot_id,
@@ -106,6 +115,7 @@ def replay_episode(
         render_mode=render_mode,
         max_episode_steps=None,
         terminate_on_success=False,
+        controller=controller_id,
     )
     period = 1.0 / 30.0
     deadline = time.monotonic()

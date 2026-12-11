@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import secrets
 import time
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from enum import Enum
+from typing import Any
 
 import numpy as np
 
@@ -43,6 +45,7 @@ class RecordingStep:
     stepped: bool
     terminated: bool = False
     truncated: bool = False
+    info: Mapping[str, Any] = field(default_factory=dict)
 
 
 class ActiveTimeRecorder:
@@ -191,7 +194,7 @@ class ActiveTimeRecorder:
             self._frames += 1
             self._pause_fingerprint = None
             self.state = RecordingState.CAPTURING
-            return RecordingStep(stepped=True, terminated=terminated, truncated=truncated)
+            return RecordingStep(stepped=True, terminated=terminated, truncated=truncated, info=info)
         except Exception as error:
             self._failure = type(error).__name__
             self.state = RecordingState.FAILED

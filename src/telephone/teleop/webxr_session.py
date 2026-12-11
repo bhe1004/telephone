@@ -27,6 +27,16 @@ class WebXRTeleopRuntimeConfig:
     haptic: HapticMapperConfig = HapticMapperConfig()
 
 
+class _AnyStop:
+    """Event-like view that is set once any of its checks is true."""
+
+    def __init__(self, *checks: Callable[[], bool]) -> None:
+        self._checks = checks
+
+    def is_set(self) -> bool:
+        return any(check() for check in self._checks)
+
+
 @dataclass
 class _MainThreadCameraSetup:
     camera_ids: tuple[str, ...]
@@ -148,6 +158,14 @@ class WebXRTeleopRuntime:
             except Exception:
                 pass
 
+    def _setup_stop_signal(self) -> _AnyStop:
+        """Stop camera setup on a runtime stop or on the phone's End-session tap.
+
+        The setup window blocks the CLI loop that would otherwise notice the
+        phone's request, so the window itself has to watch for it.
+        """
+        return _AnyStop(self._stop_event.is_set, lambda: self.session.stop_requested)
+
     def _configure_cameras_and_start(self, configuration: CameraConfigurationRequest) -> bool:
         self.session.send_camera_setup_status("CONFIGURING", camera_ids=configuration.camera_ids)
         self.environment.configure_cameras(configuration.camera_ids)
@@ -158,7 +176,7 @@ class WebXRTeleopRuntime:
             else:
                 completed = self._camera_setup_factory(self.environment).run(
                     configuration.camera_ids,
-                    stop_event=self._stop_event,
+                    stop_event=self._setup_stop_signal(),
                 )
             if not completed:
                 self.session.send_camera_setup_status("CANCELED", camera_ids=configuration.camera_ids)
@@ -194,7 +212,7 @@ class WebXRTeleopRuntime:
                 raise TransportError("Another camera setup request is already active.")
             self._main_thread_setup = job
         while not job.done.wait(0.05):
-            if self._stop_event.is_set():
+            if self._setup_stop_signal().is_set():
                 return False
         if job.error is not None:
             raise job.error
@@ -211,7 +229,7 @@ class WebXRTeleopRuntime:
             try:
                 job.completed = self._camera_setup_factory(self.environment).run(
                     job.camera_ids,
-                    stop_event=self._stop_event,
+                    stop_event=self._setup_stop_signal(),
                 )
             except BaseException as error:
                 job.error = error

@@ -334,3 +334,58 @@ def test_webxr_dispatches_camera_gui_to_cli_thread() -> None:
     finally:
         runtime.stop()
         env.close()
+
+
+def test_phone_end_session_stops_a_camera_setup_in_progress() -> None:
+    env = make(
+        environment="LiftCube-v0",
+        robot="Franka-v0",
+        observations=["state"],
+        render_mode="rgb_array",
+    )
+
+    class _WaitingSetup:
+        def run(self, _camera_ids, *, stop_event):
+            deadline = time.monotonic() + 2.0
+            while not stop_event.is_set():
+                if time.monotonic() >= deadline:
+                    raise AssertionError("Camera setup ignored the phone's End-session request.")
+                time.sleep(0.005)
+            return False
+
+    runtime = WebXRTeleopRuntime(
+        environment=env,
+        session_id="camera-end-session",
+        access_token="camera-end-session-token",
+        require_camera_configuration=True,
+        gui_on_main_thread=True,
+        camera_setup_factory=lambda _environment: _WaitingSetup(),
+    )
+    configuration = parse_camera_configuration(
+        {
+            "type": "webxr_camera_config",
+            "protocol_version": 1,
+            "camera_ids": ["front"],
+            "adjust": True,
+        }
+    )
+    result = []
+    worker = Thread(target=lambda: result.append(runtime._configure_cameras_and_start(configuration)))
+    worker.start()
+    try:
+        deadline = time.monotonic() + 2.0
+        while runtime._main_thread_setup is None:
+            if time.monotonic() >= deadline:
+                raise AssertionError("Camera setup was not handed to the CLI thread.")
+            time.sleep(0.005)
+        with runtime.session._lock:
+            runtime.session._stop_requested = True
+        runtime.process_gui_events()
+        worker.join(timeout=2.0)
+
+        assert not worker.is_alive()
+        assert result == [False]
+        assert runtime.stop_requested()
+    finally:
+        runtime.stop()
+        env.close()

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from queue import SimpleQueue
 from threading import Event, RLock, Thread, current_thread
@@ -139,6 +139,7 @@ class TeleopRunner:
         self._external_force_n = 0.0
         self._disturbance_reason = "unavailable"
         self._haptic_messages_sent = 0
+        self._last_teleop_status: tuple[str, str] | None = None
         self._recording_commands: SimpleQueue[RecordingCommandRequest] = SimpleQueue()
         self._recording_error: str | None = None
         self._last_recording_status: tuple[Any, ...] | None = None
@@ -298,9 +299,11 @@ class TeleopRunner:
                     snapshot,
                     self.environment,
                     timed_out=self.session.is_timed_out(),
+                    dt_s=period,
                 )
+                step_info: Mapping[str, Any] = {}
                 if self.recorder is None:
-                    _, _, terminated, truncated, _ = self.environment.step(action)
+                    _, _, terminated, truncated, step_info = self.environment.step(action)
                     physics_advanced = True
                 else:
                     try:
@@ -321,7 +324,11 @@ class TeleopRunner:
                         terminated = recording_step.terminated
                         truncated = recording_step.truncated
                         physics_advanced = recording_step.stepped
+                        step_info = recording_step.info
                     self._publish_recording_status()
+                if physics_advanced:
+                    self.adapter.annotate_controller_warning(step_info.get("controller_warning"))
+                self._publish_teleop_status()
                 if self.haptics_enabled and physics_advanced:
                     self._update_haptics(snapshot, action, now=self._clock())
                 elif self.haptics_enabled:
@@ -406,6 +413,17 @@ class TeleopRunner:
             with self._lock:
                 if self._exit_reason is None:
                     self._exit_reason = "stopped"
+
+    def _publish_teleop_status(self) -> None:
+        """Tell a transport that wants it when the safety state or reason changes."""
+        send = getattr(self.session, "send_teleop_status", None)
+        if send is None:
+            return
+        current = (self.adapter.state.value, self.adapter.reason)
+        if current == self._last_teleop_status:
+            return
+        self._last_teleop_status = current
+        send({"type": "teleop_status", "safety_state": current[0], "safety_reason": current[1]})
 
     def _ingest_transport_recording_commands(self) -> None:
         drain = getattr(self.session, "drain_recording_commands", None)

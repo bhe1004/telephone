@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from threading import Event, RLock, Thread, current_thread
 from typing import Any, Protocol
 
+from telephone.control.selection import DEFAULT_CONTROLLER
 from telephone.coordinator.catalog import RuntimeCatalog
 from telephone.coordinator.session_config import SessionConfig, validate_start_session
 from telephone.coordinator.session_manager import SessionManager, SessionState
@@ -93,6 +94,7 @@ class CoordinatorControlPlane:
         pairing_watchdog_interval_seconds: float = 0.25,
         session_runtime_factory: Any | None = None,
         environment_render_mode: str | None = None,
+        environment_controller: str = DEFAULT_CONTROLLER,
     ) -> None:
         if event_limit <= 0:
             raise ValueError("event_limit must be positive.")
@@ -114,6 +116,7 @@ class CoordinatorControlPlane:
         self._watchdog_thread: Thread | None = None
         self._session_runtime_factory = session_runtime_factory
         self._environment_render_mode = environment_render_mode
+        self._environment_controller = environment_controller
 
     def start(self, *, endpoint: str) -> PairingOffer:
         with self._lock:
@@ -250,6 +253,7 @@ class CoordinatorControlPlane:
                     render_mode=self._environment_render_mode,
                     max_episode_steps=None,
                     terminate_on_success=False,
+                    controller=self._environment_controller,
                 )
                 environment.reset()
                 if self._session_runtime_factory is not None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
@@ -48,12 +49,13 @@ def create_session_recorder(
     git_revision = _git_revision()
     adapter_metadata = None
     if action_config is not None:
+        # Every mapping setting, so an episode records exactly how the operator's
+        # motion was scaled, smoothed and speed-limited.
         adapter_metadata = {
-            "phone_to_robot_rotation": action_config.phone_to_robot_rotation.tolist(),
-            "translation_scale": action_config.translation_scale,
-            "rotation_scale": action_config.rotation_scale,
-            "max_translation_m": action_config.max_translation_m,
-            "max_rotation_rad": action_config.max_rotation_rad,
+            item.name: (
+                value.tolist() if hasattr(value := getattr(action_config, item.name), "tolist") else value
+            )
+            for item in fields(action_config)
         }
     writer = LeRobotDatasetWriter(
         root=dataset_root / session_config.dataset_name,

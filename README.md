@@ -63,11 +63,76 @@ already completed `Save episode` are kept; an active or review-only episode is a
 prints `Dataset finalized.` only after LeRobot finalization succeeds. A writer/finalization failure
 is propagated as a CLI error instead of being reported as success.
 
+`End session & save` also works while the PC camera setup window is open. During finalization, Ctrl+C,
+closing the terminal (SIGHUP) and `kill` (SIGTERM) are ignored until the dataset is written; only
+SIGKILL can still interrupt it.
+
 Current known limitations:
 
-- `End session & save` is processed after the PC camera setup window exits if it is tapped during setup.
 - The GUI/headless OpenCV dependency boundary is not release-ready, as described above.
-- During CLI shutdown, do not send a second Ctrl+C or close the terminal while finalization is in progress.
+- WebXR pose updates travel over one browser WebSocket (TCP), so a lost packet delays the poses
+  behind it. The native app's UDP data plane does not have this problem.
+
+### Arm control and operator settings
+
+Each 30 Hz action is a corrective Cartesian step. By default (`ik_pd`) it is solved with damped
+least-squares IK and tracked by a 600 Hz joint PD loop. The joint target is ramped across the
+physics substeps with low-passed velocity feedforward. The IK is seeded from the previous command
+so the elbow stays on one branch. A nullspace term keeps joints away from their limits. A solution
+that would collide with the arm itself is rejected. `cartesian_impedance` replaces IK with a
+torque-space Cartesian spring, which is compliant in contact. Both report
+`controller_warning` (`target_unreachable`, `self_collision`, `joint_limit`, `near_singularity`)
+in step info. The runner forwards it to the phone as `tracking_<warning>`, and WebXR shows it as
+a hint. The chosen controller and its configuration are written to each episode's metadata, and
+`telephone dev replay` replays under the same controller.
+
+Phone motion is smoothed with a One-Euro filter and a small backlash deadband. It is then passed
+through a setpoint limiter that bounds linear and angular speed and acceleration. While the
+limiter is active the phone shows `tracking_speed_limited`. These settings are PC-local; the
+frozen phone contracts do not carry them. Set them in the config file:
+
+```json
+{
+  "config_version": 1,
+  "teleop": {
+    "controller": "ik_pd",
+    "motion": {"translation_scale": 0.5, "max_linear_speed_m_s": 0.3, "filter_enabled": true}
+  }
+}
+```
+
+You can also set them on the dashboard (`telephone dashboard`, applied after a restart), or for
+one run:
+
+```bash
+telephone webxr --controller cartesian_impedance --motion translation_scale=0.5 --motion filter_enabled=false
+```
+
+Motion settings: `translation_scale`, `rotation_scale`, `max_translation_m`, `max_rotation_rad`,
+`max_linear_speed_m_s`, `max_linear_acceleration_m_s2`, `max_angular_speed_rad_s`,
+`max_angular_acceleration_rad_s2`, `limit_setpoint_motion`, `filter_enabled`,
+`position_min_cutoff_hz`, `position_beta`, `rotation_min_cutoff_hz`, `rotation_beta`,
+`derivative_cutoff_hz`, `position_deadband_m`, `rotation_deadband_rad`. Every value used is
+recorded in the episode's `adapter` metadata.
+
+### Robot and environment plugins
+
+Installed packages can add robots and environments through entry points. Each entry point names a
+`register(registry)` function, the same shape the built-ins use:
+
+```toml
+[project.entry-points."telephone.robots"]
+my_arm = "my_package.telephone_plugin:register_robot"
+
+[project.entry-points."telephone.environments"]
+my_task = "my_package.telephone_plugin:register_environment"
+```
+
+Robot runtimes implement the hardware-agnostic `telephone.robots.RobotRuntime`. The simulated
+controllers additionally need `MujocoRobotRuntime`, which adds model/data handles and torque
+actuation. An environment that accepts a `controller` keyword lists the controllers in
+`EnvironmentRegistration.controller_ids`. If a plugin fails to load, Telephone logs a warning and
+skips it. Set `TELEPHONE_DISABLE_PLUGINS=1` to load only the built-ins.
 
 Replay a saved episode:
 

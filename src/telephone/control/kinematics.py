@@ -13,7 +13,7 @@ import numpy as np
 
 from telephone.control.pose_utils import rotation_matrix_to_vector
 from telephone.errors import ConfigurationError
-from telephone.robots.base import RobotRuntime
+from telephone.robots.base import MujocoRobotRuntime
 from telephone.robots.franka import FRANKA_HOME_Q
 
 _PINOCCHIO_MODULE: Any | None = None
@@ -24,7 +24,7 @@ class MujocoKinematics:
 
     def __init__(
         self,
-        robot: RobotRuntime,
+        robot: MujocoRobotRuntime,
         *,
         max_iterations: int = 120,
         position_tolerance_m: float = 1e-4,
@@ -32,10 +32,15 @@ class MujocoKinematics:
         damping: float = 1e-4,
         step_size: float = 0.55,
         posture_gain: float = 0.04,
+        limit_margin_rad: float = 0.15,
+        limit_gain: float = 0.5,
     ) -> None:
         import mujoco
 
         self.robot = robot
+        self.limit_margin_rad = float(limit_margin_rad)
+        self.limit_gain = float(limit_gain)
+        self._self_collision_filter: tuple[frozenset[int], frozenset[int]] | None = None
         self.max_iterations = int(max_iterations)
         self.position_tolerance_m = float(position_tolerance_m)
         self.orientation_tolerance_rad = float(orientation_tolerance_rad)
@@ -103,7 +108,8 @@ class MujocoKinematics:
             pseudo_inverse = jacobian.T @ np.linalg.solve(regularized, np.eye(6))
             joint_delta = pseudo_inverse @ error
             nullspace = np.eye(7) - pseudo_inverse @ jacobian
-            joint_delta += nullspace @ (self.posture_gain * (FRANKA_HOME_Q - q))
+            secondary = self.posture_gain * (FRANKA_HOME_Q - q) + self._limit_repulsion(q, lower, upper)
+            joint_delta += nullspace @ secondary
             q += self.step_size * joint_delta
             q = np.clip(q, lower, upper)
 
@@ -114,6 +120,67 @@ class MujocoKinematics:
             "ik_position_error_m": position_error_norm,
             "ik_orientation_error_rad": orientation_error_norm,
         }
+
+    def _limit_repulsion(self, q: np.ndarray, lower: np.ndarray, upper: np.ndarray) -> np.ndarray:
+        return _limit_repulsion_term(
+            q, lower, upper, margin=self.limit_margin_rad, gain=self.limit_gain
+        )
+
+    def self_collision(self, joint_position: np.ndarray) -> bool:
+        """True when the arm at ``joint_position`` would touch itself.
+
+        Contacts inside the gripper (finger against finger or hand) are normal
+        operation and are not counted; MuJoCo already drops parent-child pairs.
+        """
+        import mujoco
+
+        robot_bodies, gripper_bodies = self._collision_bodies()
+        self._scratch.qpos[:] = self.robot.data.qpos
+        self._scratch.qpos[self.robot.arm_qpos_indices] = joint_position
+        mujoco.mj_fwdPosition(self.robot.model, self._scratch)
+        body_of_geom = self.robot.model.geom_bodyid
+        for contact in self._scratch.contact[: self._scratch.ncon]:
+            first = int(body_of_geom[contact.geom1])
+            second = int(body_of_geom[contact.geom2])
+            if first in robot_bodies and second in robot_bodies:
+                if first in gripper_bodies and second in gripper_bodies:
+                    continue
+                return True
+        return False
+
+    def _collision_bodies(self) -> tuple[frozenset[int], frozenset[int]]:
+        if self._self_collision_filter is None:
+            from telephone.haptics.contact import descendant_body_ids
+
+            model = self.robot.model
+            geometry = self.robot.contact_geometry
+            hand_body = int(model.body_parentid[geometry.left_finger_body_id])
+            self._self_collision_filter = (
+                frozenset(descendant_body_ids(model, geometry.robot_base_body_id)),
+                frozenset(descendant_body_ids(model, hand_body)),
+            )
+        return self._self_collision_filter
+
+
+def _limit_repulsion_term(
+    q: np.ndarray,
+    lower: np.ndarray,
+    upper: np.ndarray,
+    *,
+    margin: float,
+    gain: float,
+) -> np.ndarray:
+    """Nullspace push away from any joint within ``margin`` of a range end.
+
+    The task-space solve is free to use the redundant joint however it likes;
+    without this term it happily parks a joint on its limit, where the clip in
+    the solver silently stops it and the arm can no longer follow.
+    """
+    if margin <= 0.0 or gain <= 0.0:
+        return np.zeros_like(q)
+    lower_depth = np.clip((margin - (q - lower)) / margin, 0.0, 1.0)
+    upper_depth = np.clip((margin - (upper - q)) / margin, 0.0, 1.0)
+    return gain * margin * (lower_depth - upper_depth)
 
 
 def load_pinocchio() -> Any:

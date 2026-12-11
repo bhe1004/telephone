@@ -6,13 +6,40 @@ import json
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 
 from telephone.errors import ConfigurationError
 
 CONFIG_VERSION = 1
 PROFILE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+DEFAULT_TELEOP_CONTROLLER = "ik_pd"
+
+#: Phone-to-robot motion settings an operator may override. Each maps onto the
+#: PhoneActionConfig field of the same name; anything unset keeps its default.
+#: These stay PC-local: the phone protocol and dataset contract do not carry them.
+TELEOP_MOTION_FIELDS: Mapping[str, type] = MappingProxyType(
+    {
+        "translation_scale": float,
+        "rotation_scale": float,
+        "max_translation_m": float,
+        "max_rotation_rad": float,
+        "max_linear_speed_m_s": float,
+        "max_linear_acceleration_m_s2": float,
+        "max_angular_speed_rad_s": float,
+        "max_angular_acceleration_rad_s2": float,
+        "limit_setpoint_motion": bool,
+        "filter_enabled": bool,
+        "position_min_cutoff_hz": float,
+        "position_beta": float,
+        "rotation_min_cutoff_hz": float,
+        "rotation_beta": float,
+        "derivative_cutoff_hz": float,
+        "position_deadband_m": float,
+        "rotation_deadband_rad": float,
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -44,6 +71,10 @@ class RuntimeConfig:
     native_control_bind_port: int = 0
     native_control_advertised_host: str | None = None
     dataset_profiles: tuple[DatasetProfile, ...] = ()
+    teleop_controller: str = DEFAULT_TELEOP_CONTROLLER
+    teleop_motion: Mapping[str, float | bool] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     @property
     def dataset_profile_ids(self) -> tuple[str, ...]:
@@ -142,6 +173,43 @@ def _validate_native_control_advertised_host(host: object) -> str | None:
     if "/" in host or "://" in host:
         raise ConfigurationError("native_control.advertised_host must be a host, not a URL")
     return host
+
+
+def _validate_teleop_controller(value: object) -> str:
+    from telephone.control.selection import validate_controller_id
+
+    return validate_controller_id(value)
+
+
+def validate_teleop_motion(raw: object, *, field_name: str = "teleop.motion") -> Mapping[str, float | bool]:
+    """Check overrides by name and type, then against PhoneActionConfig's own rules."""
+    if raw is None:
+        return MappingProxyType({})
+    if not isinstance(raw, dict):
+        raise ConfigurationError(f"{field_name} must be a JSON object")
+    unknown = set(raw) - set(TELEOP_MOTION_FIELDS)
+    if unknown:
+        raise ConfigurationError(
+            f"Unknown {field_name} fields: {sorted(unknown)}",
+            hint=f"Supported fields: {sorted(TELEOP_MOTION_FIELDS)}.",
+        )
+    overrides: dict[str, float | bool] = {}
+    for name, value in raw.items():
+        if TELEOP_MOTION_FIELDS[name] is bool:
+            if not isinstance(value, bool):
+                raise ConfigurationError(f"{field_name}.{name} must be true or false")
+            overrides[name] = value
+        else:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ConfigurationError(f"{field_name}.{name} must be a number")
+            overrides[name] = float(value)
+    from telephone.teleop.action_adapter import PhoneActionConfig
+
+    try:
+        PhoneActionConfig().with_overrides(overrides)
+    except ValueError as error:
+        raise ConfigurationError(f"Invalid {field_name}: {error}") from error
+    return MappingProxyType(dict(sorted(overrides.items())))
 
 
 def _dataset_profiles(raw: object, *, default_root: Path) -> tuple[DatasetProfile, ...]:
@@ -243,7 +311,7 @@ def load_config(path: Path | None = None, *, environment: Mapping[str, str] | No
     teleop = raw.get("teleop", {})
     if not isinstance(teleop, dict):
         raise ConfigurationError("teleop must be a JSON object")
-    teleop_unknown = set(teleop) - {"control_rate_hz"}
+    teleop_unknown = set(teleop) - {"control_rate_hz", "controller", "motion"}
     if teleop_unknown:
         raise ConfigurationError(f"Unknown teleop fields: {sorted(teleop_unknown)}")
 
@@ -302,6 +370,10 @@ def load_config(path: Path | None = None, *, environment: Mapping[str, str] | No
             native_control.get("advertised_host")
         ),
         dataset_profiles=profiles,
+        teleop_controller=_validate_teleop_controller(
+            teleop.get("controller", DEFAULT_TELEOP_CONTROLLER)
+        ),
+        teleop_motion=validate_teleop_motion(teleop.get("motion")),
     )
 
 
@@ -323,7 +395,11 @@ def config_payload(config: RuntimeConfig) -> dict[str, object]:
             "bind_port": config.udp_bind_port,
             "packet_timeout_s": config.udp_packet_timeout_s,
         },
-        "teleop": {"control_rate_hz": config.teleop_control_rate_hz},
+        "teleop": {
+            "control_rate_hz": config.teleop_control_rate_hz,
+            "controller": config.teleop_controller,
+            "motion": dict(config.teleop_motion),
+        },
         "log_level": config.log_level,
         "dataset_profiles": {
             profile_id: {"dataset_root": str(config.dataset_root_for(profile_id))}
@@ -345,18 +421,42 @@ def dashboard_settings(config: RuntimeConfig) -> dict[str, object]:
             "credential_configured": bool(os.environ.get("HF_TOKEN")),
             "source": "HF_TOKEN environment" if os.environ.get("HF_TOKEN") else None,
         },
+        "teleop_controller": config.teleop_controller,
+        "teleop_motion": dict(config.teleop_motion),
+        "teleop_motion_defaults": _teleop_motion_defaults(),
     }
+
+
+def _teleop_motion_defaults() -> dict[str, float | bool]:
+    from telephone.teleop.action_adapter import PhoneActionConfig
+
+    defaults = PhoneActionConfig()
+    return {name: getattr(defaults, name) for name in TELEOP_MOTION_FIELDS}
 
 
 def apply_dashboard_settings(config: RuntimeConfig, payload: object) -> RuntimeConfig:
     """Validate the small restart-required settings surface exposed on localhost."""
-    if not isinstance(payload, dict) or set(payload) != {
-        "native_control_advertised_host",
-        "default_dataset_root",
-    }:
+    required = {"native_control_advertised_host", "default_dataset_root"}
+    optional = {"teleop_controller", "teleop_motion"}
+    if (
+        not isinstance(payload, dict)
+        or not required <= set(payload)
+        or not set(payload) <= required | optional
+    ):
         raise ConfigurationError(
-            "Dashboard settings require native_control_advertised_host and default_dataset_root"
+            "Dashboard settings require native_control_advertised_host and default_dataset_root",
+            hint="teleop_controller and teleop_motion are optional.",
         )
+    teleop_controller = (
+        _validate_teleop_controller(payload["teleop_controller"])
+        if "teleop_controller" in payload
+        else config.teleop_controller
+    )
+    teleop_motion = (
+        validate_teleop_motion(payload["teleop_motion"], field_name="teleop_motion")
+        if "teleop_motion" in payload
+        else config.teleop_motion
+    )
     advertised_host = _validate_native_control_advertised_host(
         payload["native_control_advertised_host"]
     )
@@ -394,6 +494,8 @@ def apply_dashboard_settings(config: RuntimeConfig, payload: object) -> RuntimeC
         native_control_bind_port=config.native_control_bind_port,
         native_control_advertised_host=advertised_host,
         dataset_profiles=profiles,
+        teleop_controller=teleop_controller,
+        teleop_motion=teleop_motion,
     )
 
 

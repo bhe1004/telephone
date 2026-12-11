@@ -51,6 +51,11 @@
     }
     .haptic-debug.bad { color: #ffb4a8; }
     .control-dock { margin-top: auto; display: grid; gap: 8px; }
+    .teleop-hint {
+      padding: 8px 10px; border-radius: 10px; font-size: 15px; font-weight: 650;
+      background: rgba(255, 180, 94, .16); color: #ffd29a; border: 1px solid rgba(255, 180, 94, .45);
+    }
+    .teleop-hint.info { background: rgba(143, 196, 255, .12); color: #cfe4ff; border-color: rgba(143, 196, 255, .35); }
     main.xr-active {
       height: 100vh; height: 100dvh; min-height: 100vh; min-height: 100dvh;
       gap: 8px; padding-top: max(10px, env(safe-area-inset-top));
@@ -111,6 +116,7 @@
       </div>
     </section>
     <div class="control-dock">
+      <div id="teleop-hint" class="teleop-hint" role="status" hidden></div>
       <button id="engage" class="engage" disabled>4 · Hold to control</button>
       <button id="end-session" class="secondary" disabled>End session &amp; save</button>
     </div>
@@ -312,6 +318,23 @@
       connectionText.textContent = connected ? "PC connected" : "Not connected";
     }
 
+    // Why the arm may not be following the phone, shown while controlling.
+    const TELEOP_HINTS = {
+      tracking_speed_limited: ["info", "Moving at the speed limit"],
+      tracking_joint_limit: ["warn", "Joint limit: move back toward the start pose"],
+      tracking_near_singularity: ["warn", "Arm nearly straight or folded: change the wrist angle"],
+      tracking_self_collision: ["warn", "The arm would hit itself: move another way"],
+      tracking_target_unreachable: ["warn", "Out of reach: move back"],
+    };
+    const teleopHint = document.getElementById("teleop-hint");
+    function updateTeleopHint(update) {
+      const hint = update.safety_state === "CONTROLLING" ? TELEOP_HINTS[update.safety_reason] : undefined;
+      teleopHint.hidden = !hint;
+      if (!hint) return;
+      teleopHint.classList.toggle("info", hint[0] === "info");
+      teleopHint.textContent = hint[1];
+    }
+
     function status(title, extra = "") {
       if (["Disconnected", "Connection failed"].includes(title)) setConnected(false);
       if (title.toLowerCase().includes("failed") || title.toLowerCase().includes("unavailable")) {
@@ -389,6 +412,7 @@
           try { feedback = JSON.parse(message.data); } catch (_) { return; }
           if (feedback.type === "recording_status") updateRecording(feedback);
           else if (feedback.type === "camera_setup_status") updateCameraSetup(feedback);
+          else if (feedback.type === "teleop_status") updateTeleopHint(feedback);
           else haptics.accept(feedback);
         };
       });

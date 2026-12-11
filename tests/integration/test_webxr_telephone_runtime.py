@@ -100,6 +100,8 @@ def test_webxr_qr_adapter_drives_lift_cube_through_coordinator_and_common_runner
                 await ws.send_json(_message(z=0.0, clutch=False))
                 try:
                     feedback = await ws.receive_json(timeout=1.0)
+                    while feedback.get("type") != "haptic_state":
+                        feedback = await ws.receive_json(timeout=1.0)
                 except TimeoutError as error:
                     raise AssertionError(f"No first WebXR feedback: {runtime.status()}") from error
                 assert feedback["mode"] == "NONE"
@@ -119,13 +121,16 @@ def test_webxr_qr_adapter_drives_lift_cube_through_coordinator_and_common_runner
                     if time.monotonic() >= deadline:
                         raise AssertionError(f"Clutch reference was not captured: {runtime.status()}")
                     await asyncio.sleep(0.01)
-                await ws.send_json(_message(z=-0.04, clutch=True))
+                # The setpoint ramps under the acceleration limit, so wait for the
+                # arm to cover the distance rather than for a fixed step count.
                 deadline = time.monotonic() + 2.0
-                while runtime.runner.metrics().pose_applied_steps < 2:
+                moved_x = initial_x
+                while moved_x <= initial_x + 0.005:
                     if time.monotonic() >= deadline:
-                        raise AssertionError("WebXR pose was not applied before timeout")
-                    await asyncio.sleep(0.01)
-                moved_x = runtime.runner.metrics().last_ee_position[0]
+                        raise AssertionError("WebXR pose did not move the arm before timeout")
+                    await ws.send_json(_message(z=-0.04, clutch=True))
+                    await asyncio.sleep(0.02)
+                    moved_x = runtime.runner.metrics().last_ee_position[0]
                 await ws.close()
                 return initial_x, moved_x
 

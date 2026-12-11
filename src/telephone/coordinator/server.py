@@ -60,7 +60,9 @@ class Coordinator:
         def create_udp_session_runtime(*, environment, session_id, credential, config):
             from telephone.datasets.factory import create_session_recorder
 
-            action_config = UdpTeleopRuntimeConfig().action
+            action_config = UdpTeleopRuntimeConfig().action.with_overrides(
+                self.config.teleop_motion
+            )
             recorder = create_session_recorder(
                 environment=environment,
                 session_config=config,
@@ -102,6 +104,7 @@ class Coordinator:
             catalog=self.catalog,
             session_runtime_factory=runtime_factory,
             environment_render_mode=environment_render_mode,
+            environment_controller=config.teleop_controller,
         )
         self._lock = RLock()
         self._stop_event = Event()

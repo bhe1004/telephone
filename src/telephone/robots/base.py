@@ -31,7 +31,13 @@ class RobotContactGeometry:
 
 
 class RobotRuntime(ABC):
-    """Robot operations needed by Telephone environments and controllers."""
+    """Hardware-agnostic robot operations needed by Telephone environments.
+
+    Anything that only reads robot state or commands the gripper lives here, so a
+    hardware backend (a real arm driver) can implement it without a simulator.
+    Simulator-specific access (model/data handles, torque actuation, MuJoCo
+    indices) lives in :class:`MujocoRobotRuntime`.
+    """
 
     description: RobotDescription
 
@@ -45,9 +51,6 @@ class RobotRuntime(ABC):
     def arm_velocity(self) -> np.ndarray: ...
 
     @abstractmethod
-    def pinocchio_configuration(self) -> np.ndarray: ...
-
-    @abstractmethod
     def ee_position(self) -> np.ndarray: ...
 
     @abstractmethod
@@ -59,19 +62,32 @@ class RobotRuntime(ABC):
     @abstractmethod
     def gripper_state(self) -> float: ...
 
-    @property
-    @abstractmethod
-    def contact_geometry(self) -> RobotContactGeometry: ...
-
-    @abstractmethod
-    def apply_arm_torque(self, torque: np.ndarray) -> None: ...
-
     @abstractmethod
     def apply_gripper_target(self, target: float) -> None: ...
 
     @property
     @abstractmethod
     def arm_joint_limits(self) -> tuple[np.ndarray, np.ndarray]: ...
+
+
+class MujocoRobotRuntime(RobotRuntime):
+    """Robot runtime backed by a MuJoCo model, used by the simulated controllers."""
+
+    arm_qpos_indices: np.ndarray
+    arm_dof_indices: np.ndarray
+    arm_actuator_ids: np.ndarray
+    ee_body_id: int
+    torque_limits: np.ndarray
+
+    @abstractmethod
+    def pinocchio_configuration(self) -> np.ndarray: ...
+
+    @property
+    @abstractmethod
+    def contact_geometry(self) -> RobotContactGeometry: ...
+
+    @abstractmethod
+    def apply_arm_torque(self, torque: np.ndarray) -> None: ...
 
     @property
     @abstractmethod

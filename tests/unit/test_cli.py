@@ -87,3 +87,15 @@ def test_force_plot_is_opt_in() -> None:
     parser = build_parser()
     assert parser.parse_args(["webxr"]).force_plot is False
     assert parser.parse_args(["webxr", "--force-plot"]).force_plot is True
+
+
+def test_finalization_ignores_interrupt_hangup_and_terminate() -> None:
+    import signal
+
+    from telephone.cli.main import _ignoring_termination_signals
+
+    watched = [signal.SIGINT, signal.SIGHUP, signal.SIGTERM]
+    before = {signum: signal.getsignal(signum) for signum in watched}
+    with _ignoring_termination_signals():
+        assert all(signal.getsignal(signum) is signal.SIG_IGN for signum in watched)
+    assert {signum: signal.getsignal(signum) for signum in watched} == before

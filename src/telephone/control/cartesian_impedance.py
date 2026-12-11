@@ -37,7 +37,7 @@ from telephone.control.disturbance import (
 )
 from telephone.control.pose_utils import compose_corrective_pose, rotation_matrix_to_vector
 from telephone.envs.base.validation import ValidatedAction
-from telephone.robots.base import RobotRuntime
+from telephone.robots.base import MujocoRobotRuntime
 
 
 @dataclass(frozen=True)
@@ -50,6 +50,10 @@ class CartesianImpedanceConfig:
     nullspace_stiffness: float = 8.0
     nullspace_damping: float = 4.0
     jacobian_damping: float = 1e-3
+    # Same reporting thresholds as the IK controller, so the operator sees the
+    # same warnings whichever controller drives the arm.
+    joint_limit_warning_margin_rad: float = 0.05
+    singularity_warning_sigma: float = 0.02
     disturbance: DisturbanceEstimatorConfig = field(default_factory=DisturbanceEstimatorConfig)
 
     def __post_init__(self) -> None:
@@ -87,7 +91,7 @@ class CartesianImpedanceController:
 
     def __init__(
         self,
-        robot: RobotRuntime,
+        robot: MujocoRobotRuntime,
         config: CartesianImpedanceConfig | None = None,
     ) -> None:
         self.robot = robot
@@ -98,6 +102,11 @@ class CartesianImpedanceController:
         self._jacobian_position = np.zeros((3, degrees_of_freedom), dtype=np.float64)
         self._jacobian_rotation = np.zeros((3, degrees_of_freedom), dtype=np.float64)
         self._rest_posture = np.asarray(robot.arm_position(), dtype=np.float64).copy()
+
+    def reset(self) -> None:
+        """Start a new episode: hold the reset posture and drop the old estimate."""
+        self.capture_rest_posture()
+        self._disturbance = DisturbanceEstimate.unavailable()
 
     @property
     def disturbance(self) -> DisturbanceEstimate:
@@ -189,6 +198,16 @@ class CartesianImpedanceController:
 
         final_position = self.robot.ee_position()
         tracking_error = float(np.linalg.norm(target_position - final_position))
+        lower, upper = self.robot.arm_joint_limits
+        configuration = np.asarray(self.robot.arm_position(), dtype=np.float64)
+        limit_margin = float(np.min(np.minimum(configuration - lower, upper - configuration)))
+        sigma_min = float(np.linalg.svd(self._end_effector_jacobian(mujoco), compute_uv=False)[-1])
+        if limit_margin < self.config.joint_limit_warning_margin_rad:
+            warning = "joint_limit"
+        elif sigma_min < self.config.singularity_warning_sigma:
+            warning = "near_singularity"
+        else:
+            warning = "none"
         return {
             # There is no solve to converge, so the field every consumer already
             # reads reports the only failure mode left: none.
@@ -197,6 +216,10 @@ class CartesianImpedanceController:
             "ik_iterations": 0,
             "ik_position_error_m": tracking_error,
             "ik_orientation_error_rad": 0.0,
+            "controller_joint_limit_margin_rad": limit_margin,
+            "controller_min_singular_value": sigma_min,
+            "controller_self_collision": False,
+            "controller_warning": warning,
             "controller_target_position_base_x": float(target_position[0]),
             "controller_target_position_base_y": float(target_position[1]),
             "controller_target_position_base_z": float(target_position[2]),

@@ -78,10 +78,13 @@ def test_paired_phone_drives_mujoco_and_obeys_estop_release_and_timeout(
             _wait_until(
                 lambda: _runtime_status(coordinator)["runner"]["safety_reason"] == "clutch_reference_captured"
             )
-            phone.send(event="POSE", clutch=True, position_m=[0.0, 0.0, -0.04])
-            _wait_until(lambda: _runtime_status(coordinator)["runner"]["pose_applied_steps"] >= 2)
-            moved_x = _runtime_status(coordinator)["runner"]["last_ee_position"][0]
-            assert moved_x > initial_x + 0.005
+            # The setpoint ramps under the acceleration limit, so keep streaming the
+            # pose (as a phone does) until the arm has covered the distance.
+            def moved() -> bool:
+                phone.send(event="POSE", clutch=True, position_m=[0.0, 0.0, -0.04])
+                return _runtime_status(coordinator)["runner"]["last_ee_position"][0] > initial_x + 0.005
+
+            _wait_until(moved)
 
             phone.send(event="EMERGENCY_STOP", emergency_stop=True, clutch=True)
             _wait_until(lambda: _runtime_status(coordinator)["runner"]["safety_state"] == "E_STOPPED")

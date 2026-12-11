@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import dataclasses
 import secrets
 import signal
 import sys
@@ -11,12 +13,15 @@ from datetime import datetime
 
 from telephone.cli.common import print_error, wait_for_interrupt
 from telephone.config import (
+    TELEOP_MOTION_FIELDS,
     RuntimeConfig,
     apply_dashboard_settings,
     dashboard_settings,
     load_config,
     save_config,
+    validate_teleop_motion,
 )
+from telephone.control.selection import CONTROLLER_IDS
 from telephone.coordinator import Coordinator
 from telephone.dashboard import DashboardServer
 from telephone.diagnostics import run_doctor
@@ -69,6 +74,26 @@ def build_parser() -> argparse.ArgumentParser:
         "--record",
         action="store_true",
         help="Run the Galaxy WebXR Phase 6 LeRobot recording test flow.",
+    )
+    webxr.add_argument(
+        "--controller",
+        choices=list(CONTROLLER_IDS),
+        default=None,
+        help=(
+            "Arm controller for this run: ik_pd (IK + joint PD, default) or "
+            "cartesian_impedance (compliant in contact). Overrides teleop.controller."
+        ),
+    )
+    webxr.add_argument(
+        "--motion",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help=(
+            "Override one phone motion setting for this run, e.g. translation_scale=0.5 "
+            "or filter_enabled=false. Repeatable. Overrides teleop.motion. "
+            f"Settings: {', '.join(TELEOP_MOTION_FIELDS)}."
+        ),
     )
     doctor = subcommands.add_parser("doctor", help="Run read-only installation diagnostics.")
     doctor.add_argument("--json", action="store_true", help="Print a machine-readable support report.")
@@ -209,7 +234,9 @@ def _run_webxr(
         from telephone.datasets.factory import create_session_recorder
 
         del credential
-        action_config = WebXRTeleopRuntimeConfig().action
+        action_config = WebXRTeleopRuntimeConfig().action.with_overrides(
+            config_runtime.teleop_motion
+        )
         recording_enabled = config.mode.value == "record"
 
         def recorder_factory():
@@ -337,24 +364,86 @@ def _run_webxr(
         # and episode metadata unreadable, losing the whole session. Ignore
         # SIGINT while the coordinator stops so finalization always completes.
         if record:
-            print(
+            _print_safely(
                 "Finalizing dataset (writing parquet footers)… please wait. "
-                "Do NOT press Ctrl+C again or close the terminal."
+                "Ctrl+C and closing the terminal are ignored until it finishes."
             )
-        previous_sigint = signal.getsignal(signal.SIGINT)
-        try:
-            signal.signal(signal.SIGINT, signal.SIG_IGN)
-        except ValueError:
-            # signal handlers only install on the main thread; skip if not.
-            previous_sigint = None
-        try:
+        with _ignoring_termination_signals():
             coordinator.stop()
-        finally:
-            if previous_sigint is not None:
-                signal.signal(signal.SIGINT, previous_sigint)
         if record:
-            print("Dataset finalized.")
+            _print_safely("Dataset finalized.")
     return 0
+
+
+# Ctrl+C, closing the terminal (SIGHUP) and a plain `kill` (SIGTERM) would all
+# cut dataset finalization short. SIGKILL cannot be caught and is not covered.
+_FINALIZATION_SIGNALS = tuple(
+    getattr(signal, name) for name in ("SIGINT", "SIGHUP", "SIGTERM") if hasattr(signal, name)
+)
+
+
+@contextlib.contextmanager
+def _ignoring_termination_signals():
+    previous = {}
+    for signum in _FINALIZATION_SIGNALS:
+        try:
+            previous[signum] = signal.signal(signum, signal.SIG_IGN)
+        except ValueError:
+            # Handlers only install on the main thread; nothing to shield then.
+            break
+    try:
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+def _print_safely(message: str) -> None:
+    """Print, tolerating a terminal that was closed while finalization ran."""
+    try:
+        print(message, flush=True)
+    except OSError:
+        pass
+
+
+def _parse_motion_value(name: str, text: str) -> float | bool:
+    if TELEOP_MOTION_FIELDS.get(name) is bool:
+        lowered = text.strip().lower()
+        if lowered in {"true", "1", "yes", "on"}:
+            return True
+        if lowered in {"false", "0", "no", "off"}:
+            return False
+        raise ConfigurationError(f"--motion {name} must be true or false, got {text!r}")
+    try:
+        return float(text)
+    except ValueError as error:
+        raise ConfigurationError(f"--motion {name} must be a number, got {text!r}") from error
+
+
+def _with_teleop_overrides(
+    config: RuntimeConfig,
+    *,
+    controller: str | None,
+    motion: list[str],
+) -> RuntimeConfig:
+    """Layer per-run CLI settings over the saved configuration."""
+    overrides: dict[str, float | bool] = dict(config.teleop_motion)
+    for item in motion:
+        name, separator, value = item.partition("=")
+        name = name.strip()
+        if not separator or not name:
+            raise ConfigurationError(f"--motion expects NAME=VALUE, got {item!r}")
+        if name not in TELEOP_MOTION_FIELDS:
+            raise ConfigurationError(
+                f"Unknown --motion setting {name!r}.",
+                hint=f"Settings: {', '.join(TELEOP_MOTION_FIELDS)}.",
+            )
+        overrides[name] = _parse_motion_value(name, value)
+    return dataclasses.replace(
+        config,
+        teleop_controller=config.teleop_controller if controller is None else controller,
+        teleop_motion=validate_teleop_motion(overrides, field_name="--motion"),
+    )
 
 
 def dispatch(args: argparse.Namespace, config: RuntimeConfig) -> int:
@@ -364,7 +453,7 @@ def dispatch(args: argparse.Namespace, config: RuntimeConfig) -> int:
         return _run_dashboard(config)
     if args.command == "webxr":
         return _run_webxr(
-            config,
+            _with_teleop_overrides(config, controller=args.controller, motion=args.motion),
             environment_id=args.environment,
             haptic_mode=HapticFeedbackMode(args.haptic_mode),
             force_plot=args.force_plot,

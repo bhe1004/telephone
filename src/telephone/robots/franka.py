@@ -6,7 +6,11 @@ from typing import Any
 
 import numpy as np
 
-from telephone.robots.base import RobotContactGeometry, RobotDescription, RobotRuntime
+from telephone.robots.base import (
+    MujocoRobotRuntime,
+    RobotContactGeometry,
+    RobotDescription,
+)
 from telephone.robots.registry import RobotRegistration, RobotRegistry
 
 FRANKA_DESCRIPTION = RobotDescription(
@@ -39,7 +43,7 @@ def _required_id(model: Any, object_type: Any, name: str) -> int:
     return object_id
 
 
-class FrankaRuntime(RobotRuntime):
+class FrankaRuntime(MujocoRobotRuntime):
     description = FRANKA_DESCRIPTION
 
     def __init__(self, *, model: Any, data: Any) -> None:
