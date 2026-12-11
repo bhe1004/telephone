@@ -115,10 +115,14 @@ def test_external_native_mock_drives_real_runtime_haptics_estop_and_reconnect(
             clear = client.build_command("CLEAR_EMERGENCY_STOP")
             clear_ack = await client.send_command(clear)
             assert clear_ack["status"] == "EXECUTED"
+            # The cleared reason lasts only until the next control step, which turns
+            # it into release_clutch_to_resume while the clutch is still held, so a
+            # status may never carry it. Both mean the same thing to the app.
             await client.wait_for_status(
                 lambda status: status["teleop"] is not None
+                and status["teleop"]["safety_state"] == "PAUSED"
                 and status["teleop"]["safety_reason"]
-                == "emergency_stop_cleared_release_clutch"
+                in {"emergency_stop_cleared_release_clutch", "release_clutch_to_resume"}
             )
 
             pump.update(

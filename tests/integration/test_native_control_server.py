@@ -186,6 +186,26 @@ async def _receive_type(
     raise AssertionError(f"Did not receive {message_type}.")
 
 
+def _wait_for_metrics(
+    server: NativeControlServer,
+    predicate: Any,
+    *,
+    timeout_s: float = 2.0,
+) -> Any:
+    """Return metrics once the server thread has caught up with the client side.
+
+    Closing a websocket on the client returns before the server handler has run
+    its disconnect cleanup, so metrics read immediately afterwards can still show
+    the previous connection.
+    """
+    deadline = time.monotonic() + timeout_s
+    metrics = server.metrics()
+    while not predicate(metrics) and time.monotonic() < deadline:
+        time.sleep(0.01)
+        metrics = server.metrics()
+    return metrics
+
+
 def test_pinned_wss_pair_catalog_reconnect_and_single_client_policy() -> None:
     server, pairing = _server()
     qr = server.pairing_qr(pairing.current_offer())
@@ -306,7 +326,7 @@ def test_pinned_wss_pair_catalog_reconnect_and_single_client_policy() -> None:
 
     try:
         asyncio.run(scenario())
-        metrics = server.metrics()
+        metrics = _wait_for_metrics(server, lambda current: not current.authenticated)
         assert metrics.rejected_connections == 1
         assert metrics.authenticated is False
     finally:
