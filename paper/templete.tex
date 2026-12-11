@@ -1,0 +1,247 @@
+% !TEX program = xelatex
+%==============================================================
+%  대한기계학회 논문 양식 (KSME paper template)
+%  원본 .docx 를 LaTeX 으로 옮긴 것
+%  컴파일: xelatex ksme_template.tex   (한글 처리를 위해 XeLaTeX 필요)
+%==============================================================
+\documentclass[10pt,a4paper,twocolumn]{article}
+
+% 한글 처리
+%   - kotex 이 설치되어 있으면 kotex 사용 (권장, 일반적인 TeX Live 환경)
+%   - 없으면 fontspec + ucharclasses 로 한글 구간만 한글 글꼴로 전환
+\newif\ifusekotex
+\IfFileExists{kotex.sty}{\usekotextrue}{\usekotexfalse}
+\ifusekotex
+  \usepackage{kotex}
+\else
+  \usepackage{fontspec}
+  \usepackage{ucharclasses}
+  \XeTeXlinebreaklocale "ko"
+  \XeTeXlinebreakskip=0pt plus 0.1em minus 0.02em
+\fi
+\usepackage{fontspec}
+\usepackage[
+  a4paper,
+  top=25mm, bottom=15mm, left=20mm, right=20mm,
+  headsep=6mm, footskip=8mm
+]{geometry}
+\setlength{\columnsep}{7.5mm}      % 원본 단 간격 425 twips
+
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\graphicspath{{figs/}}             % 그림은 paper/figs/ 아래에 둔다
+\usepackage{array}
+\usepackage{titlesec}
+\usepackage[font=bf,labelsep=space,justification=centering]{caption}
+\renewcommand{\figurename}{Fig.}   % 원본과 동일하게 "Fig. 1"
+\renewcommand{\tablename}{Table}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{ragged2e}
+
+%--------------------------------------------------------------
+%  글꼴 : 시스템에 원본 글꼴이 있으면 그것을, 없으면 대체 글꼴 사용
+%--------------------------------------------------------------
+% 영문 : Times New Roman (없으면 TeX Gyre Termes)
+\IfFontExistsTF{Times New Roman}
+  {\newcommand{\LatinFontName}{Times New Roman}}
+  {\newcommand{\LatinFontName}{TeX Gyre Termes}}
+% 한글 명조 : 바탕체 (없으면 Noto Serif CJK KR)
+\IfFontExistsTF{Batang}
+  {\newcommand{\HangulSerifName}{Batang}}
+  {\newcommand{\HangulSerifName}{Noto Serif CJK KR}}
+% 한글 고딕 : 돋움체 (없으면 Noto Sans CJK KR)
+\IfFontExistsTF{Dotum}
+  {\newcommand{\HangulSansName}{Dotum}}
+  {\newcommand{\HangulSansName}{Noto Sans CJK KR}}
+
+\setmainfont{\LatinFontName}
+\ifusekotex
+  \setmainhangulfont{\HangulSerifName}
+  \setsanshangulfont{\HangulSansName}
+\else
+  \newfontfamily{\hangulfont}{\HangulSerifName}
+  \setTransitionsFor{HangulSyllables}{\begingroup\hangulfont}{\endgroup}
+  \setTransitionsFor{HangulJamo}{\begingroup\hangulfont}{\endgroup}
+  \setTransitionsFor{HangulCompatibilityJamo}{\begingroup\hangulfont}{\endgroup}
+\fi
+
+%--------------------------------------------------------------
+%  본문 조판 설정
+%--------------------------------------------------------------
+\setlength{\parindent}{1em}
+\linespread{1.1}
+\pagestyle{empty}                  % 페이지 번호 없음 (원본 학회 양식)
+
+% 장(章) 제목 : 가운데 정렬, 12 pt
+\titleformat{\section}
+  {\centering\fontsize{12}{14}\selectfont\bfseries}
+  {\thesection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{12pt}{6pt}
+
+% 절(節) 제목 : 왼쪽 정렬, 11 pt
+\titleformat{\subsection}
+  {\fontsize{11}{13}\selectfont\bfseries}
+  {\thesubsection}{0.5em}{}
+\titlespacing*{\subsection}{0pt}{6pt}{3pt}
+
+% 번호 없는 장 제목 (후 기, 참고문헌 등)
+\newcommand{\unnumberedsection}[1]{%
+  \par\vspace{12pt}%
+  {\centering\fontsize{12}{14}\selectfont\bfseries #1\par}%
+  \vspace{6pt}\noindent\ignorespaces}
+
+% 본문 중 참고문헌 인용 : 상첨자 (1)
+\newcommand{\refcite}[1]{\textsuperscript{(#1)}}
+
+% 참고문헌 목록 : (1), (2) ... 내어쓰기
+\newlist{references}{enumerate}{1}
+\setlist[references]{label=(\arabic*),
+                     leftmargin=1.4em, labelsep=0.4em,
+                     itemsep=0pt, parsep=0pt, topsep=3pt}
+
+%==============================================================
+\begin{document}
+
+%--------------------------------------------------------------
+%  제목 / 저자 / 초록  (단 나누기 없이 전체 폭 사용)
+%--------------------------------------------------------------
+\twocolumn[%
+\begin{@twocolumnfalse}
+  \begingroup\centering
+
+  {\fontsize{15}{18}\selectfont\bfseries 국문 제목\par}
+  \vspace{8pt}
+
+  {\fontsize{12}{14}\selectfont
+   발표자\textsuperscript{*\dag} $\cdot$ 홍길동\textsuperscript{*} $\cdot$ 김갑순\textsuperscript{**}\par}
+  \vspace{4pt}
+
+  {\fontsize{10}{12}\selectfont
+   *한국대학교 기계공학과, **한국기계연구원\par}
+  \vspace{14pt}
+
+  {\fontsize{14}{17}\selectfont\bfseries English Paper Title\par}
+  \vspace{8pt}
+
+  {\fontsize{12}{14}\selectfont
+   Presenter*\textsuperscript{\dag}, Gil-Dong Hong*, Gapsun Kim**\par}
+  \vspace{4pt}
+
+  {\fontsize{9}{11}\selectfont
+   *Dept.\ of Mechanical Eng., Hanguk Univ.,
+   **Korea Inst.\ of Machinery \& Materials\par}
+
+  \endgroup
+  \vspace{12pt}
+
+  {\fontsize{11}{14}\selectfont
+   \noindent\textbf{Key Words:}\ 열역학(Thermodynamics), 공작기계(Machine tools)\par}
+  \vspace{10pt}
+
+  {\centering\fontsize{10}{12}\selectfont\bfseries Abstract\par}
+  \vspace{4pt}
+
+  {\fontsize{10}{12}\selectfont
+   \noindent The abstract should be written in English within 150 words using
+   Times New Roman 10 point. Since the abstract is a shortened version of the
+   paper, it should include the introduction, the main body, and the conclusion
+   with the important ideas or contributions emphasized.\par}
+  \vspace{16pt}
+\end{@twocolumnfalse}
+]
+
+% 교신저자 각주 (원본에서는 1단 좌측 하단에 위치)
+\renewcommand{\thefootnote}{\dag}
+\footnotetext{Presenting Author, korea123@hanguk.ac.kr}
+\renewcommand{\thefootnote}{\arabic{footnote}}
+
+%--------------------------------------------------------------
+\section{서 론}
+
+서론에서는 연구의 필요성 및 목적, 다른 연구자에 의한 연구 내용, 본 연구의
+간략한 소개 및 독창성, 논문의 구성 등을 기술한다.
+
+%--------------------------------------------------------------
+\section{이론 및 실험}
+
+\subsection{논문 작성 요령}
+
+1페이지 논문을 제출하는 경우에는 Key Words와 Abstract를 생략하고, 서론, 본론,
+결론 등의 본문만을 작성한다. 1페이지를 초과하거나 제출 논문이 심사를 거쳐서
+대한기계학회 논문집에 게재되기를 원하는 경우에는 Key Words와 Abstract를
+포함하는 2--6페이지 논문을 작성한다.
+
+본문 중 국문은 바탕체로, 영문과 숫자는 Times New Roman 10 point로 작성한다.
+식 번호는 다음과 같이 표시한다.
+
+\begin{equation}
+  G(s) = \frac{K}{1 + \tau s}
+\end{equation}
+
+여기서 \textit{K}는 시스템의 이득, $\tau$는 시정수이다. 이와 같이 식에 사용된
+변수를 정의하거나 설명한다.
+
+\subsection{그림과 표 양식}
+
+그림과 표의 캡션은 모두 영어로 작성하여야 한다. 그림이나 표의 번호는 본문
+중에서 반드시 인용되어야 하며, 그림이나 표에 대해서 충분히 설명하여야 한다.
+Fig.~\ref{fig:logo}은 대한기계학회의 로고를 나타낸다. 그림의 캡션은 그림
+아래에 둔다.
+
+\begin{figure}[htb]
+  \centering
+  \includegraphics[width=54mm]{ksme_logo.png}
+  \caption{Logo of the KSME}
+  \label{fig:logo}
+\end{figure}
+
+Table~\ref{tab:structure}은 대한기계학회의 구성을 나타낸다. 표의 캡션은 표의
+위에 둔다.
+
+\begin{table}[htb]
+  \centering
+  \caption{Structure of the KSME}
+  \label{tab:structure}
+  \vspace{2pt}
+  \begin{tabular}{@{}p{40mm}c@{}}
+    \hline
+    No. of divisions & 14 \\
+    \hline
+    No. of branches  & 8  \\
+    \hline
+  \end{tabular}
+\end{table}
+
+\subsection{참고문헌}
+
+참고문헌은 반드시 영어로 작성하여야 한다. 그리고 모든 참고문헌은 본문 중에
+상첨자\refcite{1}를 이용하여 인용한다. 대한기계학회논문집 인용 시에는 영문명
+\textit{Trans. Korean Soc. Mech. Eng. A (or) B}로 표기한다.
+
+%--------------------------------------------------------------
+\section{결 론}
+
+결론은 실험이나 시뮬레이션을 통하여 얻은 결과를 바탕으로 하여, 물리적인 해석
+및 고찰을 통하여 얻은 사실을 기술하여야 한다. 가능하면 정량적인 내용을 포함하는
+것이 바람직하다.
+
+%--------------------------------------------------------------
+\unnumberedsection{후 기}
+
+본 연구는 산업통상자원부의 기계산업핵심기술개발사업의 지원으로 수행되었음.
+(No.~12345678)
+
+%--------------------------------------------------------------
+\unnumberedsection{참고문헌}
+
+\begin{references}
+\item Hong, G. D., Kim, G. and Wayne, J., 2004, ``Interactions of the Wakes of
+      Two Spheres Placed Side by Side,'' \textit{Trans. Korean Soc. Mech. Eng. A},
+      Vol.~23, No.~5, pp.~137$\sim$145.
+\item Crandall, S. H., Dahl, N. C. and Lardner, T. J., 1999,
+      \textit{An Introduction to the Mechanics of Solids}, 2nd Ed.,
+      McGraw-Hill, New York, pp.~100$\sim$110.
+\end{references}
+
+\end{document}

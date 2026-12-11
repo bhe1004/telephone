@@ -1,0 +1,1 @@
+$pdf_mode = 5;   # xelatex (문서가 fontspec + 시스템 한글 글꼴을 쓰므로)
