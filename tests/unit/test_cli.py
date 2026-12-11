@@ -57,9 +57,9 @@ def test_doctor_dispatch_returns_report(tmp_path: Path, capsys) -> None:
 def test_webxr_takes_an_environment_name() -> None:
     parser = build_parser()
 
-    selected = parser.parse_args(["webxr", "--environment", "SurfaceTrace-v0"])
+    selected = parser.parse_args(["webxr", "--environment", "LiftCube-v0"])
 
-    assert selected.environment == "SurfaceTrace-v0"
+    assert selected.environment == "LiftCube-v0"
 
 
 def test_every_registered_environment_can_be_named_on_the_command_line() -> None:

@@ -55,7 +55,6 @@ telephone = ["py.typed"]
 "telephone.dashboard.static" = ["*.html"]
 "telephone.transports.static" = ["*.html"]
 "telephone.envs.task.lift_cube.assets" = ["*.xml"]
-"telephone.envs.task.surface_trace.assets" = ["*.xml"]
 "telephone.robots.assets.fr3" = ["*.xml", "*.md", "*.png", "LICENSE", "assets/*.obj", "assets/*.stl"]
 
 [tool.pytest.ini_options]
