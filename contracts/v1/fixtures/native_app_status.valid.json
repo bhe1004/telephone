@@ -1,0 +1,37 @@
+{
+  "type": "native_app_status",
+  "protocol_version": 1,
+  "sequence": 12,
+  "timestamp_ns": 1000000000,
+  "session_id": "session-0123456789abcdef0123456789abcdef",
+  "session_state": "PREPARING",
+  "mode": "record",
+  "teleop": {
+    "safety_state": "READY",
+    "safety_reason": "clutch_released",
+    "packet_age_ms": 12.5,
+    "control_steps": 42,
+    "pose_applied_steps": 17,
+    "last_ee_position_m": [0.42, 0.0, 0.31],
+    "haptic_mode": "NONE",
+    "haptic_intensity": 0.0
+  },
+  "camera_setup": {
+    "state": "REQUIRED",
+    "camera_ids": ["front", "side"],
+    "error": null
+  },
+  "recording": {
+    "state": "READY",
+    "frames": 0,
+    "completed_episodes": 0,
+    "target_episodes": 20,
+    "success": null,
+    "error": null
+  },
+  "finalization": {
+    "state": "NOT_REQUESTED",
+    "error": null
+  },
+  "error": null
+}

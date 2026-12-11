@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://telephone.dev/contracts/v1/native_pairing_qr.schema.json",
+  "title": "Telephone native-app pairing QR payload",
+  "type": "object",
+  "required": [
+    "type",
+    "protocol_version",
+    "endpoint",
+    "pairing_session_id",
+    "expires_at",
+    "secret",
+    "certificate_sha256"
+  ],
+  "properties": {
+    "type": {"const": "native_pairing_qr"},
+    "protocol_version": {"const": 1},
+    "endpoint": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^wss://[^/?#]+(?::[0-9]{1,5})?/v1/control$"
+    },
+    "pairing_session_id": {"type": "string", "minLength": 16, "maxLength": 128},
+    "expires_at": {"type": "number", "exclusiveMinimum": 0},
+    "secret": {"type": "string", "minLength": 32, "maxLength": 256},
+    "certificate_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "additionalProperties": false
+}

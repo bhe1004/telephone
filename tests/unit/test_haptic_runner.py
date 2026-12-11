@@ -4,9 +4,11 @@ import time
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
+from telephone.control.disturbance import DisturbanceEstimate
 from telephone.datasets.recorder import RecordingStep
-from telephone.errors import RecordingError
+from telephone.errors import RecordingError, TransportError
 from telephone.haptics.detector import ContactDetectorConfig, RobotContactDetector
 from telephone.haptics.mapper import HapticMapper, HapticMapperConfig
 from telephone.haptics.state import ContactForces
@@ -36,6 +38,9 @@ class ContactEnvironment:
 
     def get_contact_forces(self) -> ContactForces:
         return ContactForces(body_force_n=20.0)
+
+    def get_disturbance(self) -> DisturbanceEstimate:
+        return DisturbanceEstimate(force_n=20.0, valid=True, reason="ok")
 
     def render(self):
         return None
@@ -125,11 +130,12 @@ def test_runner_publishes_contact_haptic_and_final_none() -> None:
 
 
 class FailingRecorder:
-    def __init__(self, *, slow: bool = False) -> None:
+    def __init__(self, *, slow: bool = False, fail_on_close: bool = False) -> None:
         self.calls = 0
         self.failed_message: str | None = None
         self.closed = False
         self.slow = slow
+        self.fail_on_close = fail_on_close
 
     def process(self, *args, **kwargs):
         self.calls += 1
@@ -155,6 +161,8 @@ class FailingRecorder:
 
     def close(self) -> None:
         self.closed = True
+        if self.fail_on_close:
+            raise RecordingError("simulated dataset finalize failure")
 
 
 def test_recording_error_does_not_stop_runner_worker() -> None:
@@ -175,6 +183,30 @@ def test_recording_error_does_not_stop_runner_worker() -> None:
     assert runner.running
     assert runner.metrics().recording_error == "simulated writer failure"
     runner.stop()
+
+
+def test_runner_stop_propagates_dataset_finalize_failure() -> None:
+    recorder = FailingRecorder(fail_on_close=True)
+    runner = TeleopRunner(
+        environment=ContactEnvironment(),
+        session=CapturingSession(),
+        recorder=recorder,
+        config=TeleopRunnerConfig(control_rate_hz=30.0),
+    )
+    runner.start()
+    deadline = time.monotonic() + 1.0
+    while recorder.calls < 1:
+        if time.monotonic() >= deadline:
+            raise AssertionError("Recorder was not called")
+        time.sleep(0.005)
+
+    with pytest.raises(TransportError, match="resource cleanup failed") as captured:
+        runner.stop()
+
+    assert recorder.closed is True
+    assert isinstance(captured.value.__cause__, RecordingError)
+    assert captured.value.__cause__.message == "simulated dataset finalize failure"
+    assert runner.metrics().exit_reason == "resource_cleanup_error"
 
 
 def test_recording_aborts_after_sustained_30_hz_overruns() -> None:

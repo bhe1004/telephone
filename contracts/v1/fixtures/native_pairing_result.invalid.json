@@ -1,0 +1,8 @@
+{
+  "type": "native_pairing_accepted",
+  "protocol_version": 1,
+  "pairing_session_id": "pair-0123456789abcdef0123456789abcdef",
+  "client_id": "short",
+  "credential": "credential-0123456789abcdef0123456789abcdef0123456789abcdef",
+  "expires_at": 1783943300.0
+}

@@ -1,0 +1,19 @@
+{
+  "type": "native_session_started",
+  "protocol_version": 1,
+  "session_config_version": 1,
+  "session_id": "session-0123456789abcdef0123456789abcdef",
+  "request_id": "request-record-001",
+  "state": "PREPARING",
+  "environment": "LiftCube-v0",
+  "robot": "Franka-v0",
+  "mode": "record",
+  "transport": {
+    "type": "udp",
+    "host": "192.168.10.20",
+    "port": 5555,
+    "packet_timeout_ms": 200,
+    "recommended_rate_hz": 50,
+    "burst_rate_hz": 100
+  }
+}

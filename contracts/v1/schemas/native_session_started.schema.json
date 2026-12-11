@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://telephone.dev/contracts/v1/native_session_started.schema.json",
+  "title": "Telephone native-app session started result",
+  "type": "object",
+  "required": [
+    "type",
+    "protocol_version",
+    "session_config_version",
+    "session_id",
+    "request_id",
+    "state",
+    "environment",
+    "robot",
+    "mode",
+    "transport"
+  ],
+  "properties": {
+    "type": {"const": "native_session_started"},
+    "protocol_version": {"const": 1},
+    "session_config_version": {"const": 1},
+    "session_id": {"type": "string", "minLength": 16, "maxLength": 128},
+    "request_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "state": {"enum": ["PREPARING", "RUNNING"]},
+    "environment": {"type": "string", "minLength": 1},
+    "robot": {"type": "string", "minLength": 1},
+    "mode": {"enum": ["teleop", "record"]},
+    "transport": {
+      "type": "object",
+      "required": ["type", "host", "port", "packet_timeout_ms", "recommended_rate_hz", "burst_rate_hz"],
+      "properties": {
+        "type": {"const": "udp"},
+        "host": {"type": "string", "minLength": 1, "maxLength": 253},
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "packet_timeout_ms": {"type": "integer", "minimum": 1, "maximum": 10000},
+        "recommended_rate_hz": {"const": 50},
+        "burst_rate_hz": {"const": 100}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

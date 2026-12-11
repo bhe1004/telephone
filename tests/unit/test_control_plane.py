@@ -48,6 +48,18 @@ def test_invalid_request_does_not_claim_runtime_or_stop_control_plane() -> None:
         control_plane.stop()
 
 
+def test_reconnect_authentication_binds_credential_to_original_client_id() -> None:
+    control_plane, credential = _paired_control_plane()
+    try:
+        authenticated = control_plane.authenticate_app(credential, client_id="test-phone")
+        assert authenticated.client_id == "test-phone"
+
+        with pytest.raises(AuthenticationError, match="Missing or invalid"):
+            control_plane.authenticate_app(credential, client_id="different-phone")
+    finally:
+        control_plane.stop()
+
+
 def test_runtime_creation_failure_releases_session_owner(monkeypatch) -> None:
     control_plane, credential = _paired_control_plane()
 

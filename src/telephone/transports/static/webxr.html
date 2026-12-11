@@ -8,9 +8,13 @@
   <style>
     :root { color-scheme: dark; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
     * { box-sizing: border-box; }
-    html, body { margin: 0; min-height: 100%; background: #0d1117; color: #f0f4f8; }
+    html, body {
+      margin: 0; min-height: 100%; overflow-y: auto;
+      background: #0d1117; color: #f0f4f8;
+    }
     main {
-      min-height: 100vh; display: flex; flex-direction: column; gap: 12px;
+      min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; gap: 10px;
+      overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch;
       padding: max(18px, env(safe-area-inset-top)) 16px max(18px, env(safe-area-inset-bottom));
     }
     h1 { margin: 0; font-size: 24px; }
@@ -23,16 +27,52 @@
     select { width: 100%; margin-top: 6px; padding: 12px; border-radius: 10px; font-size: 17px; }
     input[type="checkbox"] { width: 20px; height: 20px; vertical-align: middle; margin-right: 8px; }
     button {
-      width: 100%; min-height: 64px; border: 0; border-radius: 12px;
-      font-size: 20px; font-weight: 750; color: #07120e; background: #66e3b4;
-      touch-action: none;
+      width: 100%; min-height: 54px; border: 0; border-radius: 12px;
+      font-size: 18px; font-weight: 750; color: #07120e; background: #66e3b4;
+      touch-action: pan-y;
     }
     button.secondary { background: #8fc4ff; color: #07121d; }
     button.warning { background: #ff7070; color: #240606; }
-    button.engage { min-height: 116px; margin-top: auto; background: #ffb45e; color: #201105; }
+    button.engage {
+      min-height: 88px; background: #ffb45e; color: #201105;
+      touch-action: none; user-select: none; -webkit-user-select: none;
+    }
     button.engage.active { background: #ff744f; color: white; }
     button:disabled { opacity: .42; }
+    button[hidden], section[hidden] { display: none !important; }
     .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .recording-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    #recording[data-state="READY"] #episode-start,
+    #recording[data-state="REVIEW"] #episode-discard { grid-column: 1 / -1; }
+    .haptic-debug {
+      font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace;
+      background: rgba(255, 255, 255, .06); border-radius: 8px;
+      padding: 6px 8px; word-break: break-word; color: #b9c4d0;
+    }
+    .haptic-debug.bad { color: #ffb4a8; }
+    .control-dock { margin-top: auto; display: grid; gap: 8px; }
+    main.xr-active {
+      height: 100vh; height: 100dvh; min-height: 100vh; min-height: 100dvh;
+      gap: 8px; padding-top: max(10px, env(safe-area-inset-top));
+    }
+    main.xr-active .setup-only, main.xr-active .subtitle { display: none; }
+    main.xr-active h1 { font-size: 20px; }
+    main.xr-active .control-dock {
+      position: sticky; bottom: 0; z-index: 2;
+      padding: 8px 0 max(4px, env(safe-area-inset-bottom));
+      background: linear-gradient(transparent, rgba(13, 17, 23, .82) 16px);
+    }
+    main:xr-overlay { height: 100dvh; overflow-y: auto; }
+    @media (max-height: 800px) {
+      main { gap: 7px; padding-left: 12px; padding-right: 12px; }
+      h1 { font-size: 20px; }
+      .subtitle, .connection { font-size: 14px; }
+      .settings { padding: 8px 10px; }
+      .settings label { margin: 5px 0; }
+      select { padding: 8px; font-size: 15px; }
+      button { min-height: 46px; font-size: 16px; }
+      button.engage { min-height: 72px; }
+    }
   </style>
 </head>
 <body>
@@ -40,7 +80,7 @@
     <h1>Telephone · Lift Cube</h1>
     <p class="subtitle">LiftCube-v0 · Franka-v0 · WebXR test client</p>
     <div id="connection" class="connection"><span class="connection-dot"></span><span id="connection-text">Not connected</span></div>
-    <section class="settings">
+    <section class="settings setup-only">
       <label>Camera data
         <select id="camera-count">
           <option value="0">Do not use cameras</option>
@@ -52,33 +92,38 @@
       <label><input id="camera-adjust" type="checkbox" checked>Adjust camera pose on this PC</label>
       <button id="camera-apply" class="secondary" disabled>Prepare cameras</button>
     </section>
-    <button id="start" disabled>1 · Start AR</button>
+    <button id="start" class="setup-only" disabled>1 · Start AR</button>
     <button id="zero" class="secondary" disabled>2 · Set neutral pose</button>
     <div class="row">
       <button id="gripper" class="secondary" disabled>Gripper: Open</button>
       <button id="haptics" class="secondary" disabled>Haptics: On</button>
     </div>
+    <button id="vibe-test" class="secondary">Test vibration (600 ms)</button>
     <button id="estop" class="warning" disabled>Emergency stop</button>
+    <div id="haptic-debug" class="haptic-debug">haptics: waiting</div>
     <section id="recording" hidden>
-      <div class="row">
-        <button id="episode-start" class="secondary" disabled>3 · Start episode</button>
-        <button id="episode-finish" class="secondary" disabled>Finish episode</button>
+      <div class="recording-grid">
+        <button id="episode-start" class="secondary" hidden disabled>3 · Start episode</button>
+        <button id="episode-finish" class="secondary" hidden disabled>Finish episode</button>
+        <button id="episode-save" hidden disabled>Save episode</button>
+        <button id="episode-retry" class="secondary" hidden disabled>Retry episode</button>
+        <button id="episode-discard" class="warning" hidden disabled>Discard episode</button>
       </div>
-      <div class="row">
-        <button id="episode-save" disabled>Save episode</button>
-        <button id="episode-retry" class="secondary" disabled>Retry episode</button>
-      </div>
-      <button id="episode-discard" class="warning" disabled>Discard episode</button>
     </section>
-    <button id="engage" class="engage" disabled>4 · Hold to control</button>
-    <button id="end-session" class="secondary" disabled>End session &amp; save</button>
+    <div class="control-dock">
+      <button id="engage" class="engage" disabled>4 · Hold to control</button>
+      <button id="end-session" class="secondary" disabled>End session &amp; save</button>
+    </div>
   </main>
   <script>
     "use strict";
     const PROTOCOL_VERSION = 1;
+    const MIN_PULSE_MS = 40;      // below this Android may ignore the request
+    const MAX_PATTERN_MS = 1200;  // longest pattern handed to the OS at once
     const params = new URLSearchParams(location.search);
     const token = params.get("token") || "";
     const recordMode = params.get("record") === "1";
+    const main = document.querySelector("main");
     const startButton = document.getElementById("start");
     const zeroButton = document.getElementById("zero");
     const gripperButton = document.getElementById("gripper");
@@ -146,6 +191,7 @@
         this.lastVibrateAt = 0;
         this.lastVibrateAccepted = null;
         this.lastError = "";
+        this.received = 0;
       }
 
       get supported() { return typeof navigator.vibrate === "function"; }
@@ -167,20 +213,36 @@
         if (!Number.isFinite(feedback.intensity) || feedback.intensity < 0 || feedback.intensity > 1) return;
         if (!Number.isInteger(feedback.ttl_ms) || feedback.ttl_ms < 1 || feedback.ttl_ms > 1000) return;
         this.lastSequence = feedback.feedback_seq;
+        this.received += 1;
         this.lastFeedbackAt = performance.now();
         this.lastFeedbackMode = feedback.mode;
         if (feedback.mode === "NONE") { this.stop(); return; }
         if (!["BODY_COLLISION", "GRASP_HOLD"].includes(feedback.mode)) return;
         if (feedback.intensity <= 0) return;
-        const transition = feedback.mode !== this.mode;
+        // Intensity carries the contact-force level, so a level change has to
+        // re-issue the pattern just like a mode change does.
+        const changed = feedback.mode !== this.mode
+          || Math.abs(feedback.intensity - this.intensity) > 0.01;
         this.mode = feedback.mode;
         this.intensity = feedback.intensity;
         this.expiresAt = performance.now() + feedback.ttl_ms;
         if (!this.enabled || this.suspended || !this.supported) return;
-        if (transition || this.timer === null) {
+        if (changed || this.timer === null) {
           this.cancelEffect();
           this.tick();
         }
+      }
+
+      cycle() {
+        // Android drops vibrations shorter than a few tens of milliseconds, and
+        // a slow actuator needs even longer to reach a perceptible amplitude.
+        if (this.mode === "BODY_COLLISION") {
+          const onMs = Math.max(MIN_PULSE_MS, Math.round(60 + 140 * this.intensity));
+          const offMs = Math.round(100 * (1 - this.intensity));
+          return { onMs, offMs, period: onMs + offMs };
+        }
+        const onMs = Math.max(MIN_PULSE_MS, Math.round(20 + 40 * this.intensity));
+        return { onMs, offMs: Math.max(0, 300 - onMs), period: 300 };
       }
 
       tick() {
@@ -190,18 +252,26 @@
           this.stop();
           return;
         }
+        // Hand the OS a whole pattern rather than re-arming one pulse per cycle.
+        // Re-triggering cancels the motor mid-ramp; on phones whose actuator
+        // ramps slowly that leaves nothing perceptible even though the browser
+        // accepts every request.
+        const cycle = this.cycle();
+        const span = Math.min(Math.max(remaining, cycle.period), MAX_PATTERN_MS);
         let delay;
-        if (this.mode === "BODY_COLLISION") {
-          const onMs = Math.round(60 + 140 * this.intensity);
-          const offMs = Math.round(100 * (1 - this.intensity));
-          this.vibrate(onMs);
-          delay = onMs + offMs;
+        if (cycle.offMs === 0) {
+          this.vibrate(Math.round(span));          // continuous: one long run
+          delay = span;
         } else {
-          const pulseMs = Math.round(20 + 40 * this.intensity);
-          this.vibrate(pulseMs);
-          delay = 300;
+          const repeats = Math.max(1, Math.round(span / cycle.period));
+          const pattern = [];
+          for (let index = 0; index < repeats; index += 1) pattern.push(cycle.onMs, cycle.offMs);
+          this.vibrate(pattern);
+          delay = repeats * cycle.period;
         }
-        this.timer = setTimeout(() => this.tick(), Math.min(delay, Math.max(1, remaining)));
+        // Re-arm just before the pattern runs out so sustained contact does not
+        // develop a gap, but never so early that it restarts the motor.
+        this.timer = setTimeout(() => this.tick(), Math.max(30, delay - 40));
       }
 
       vibrate(pattern) {
@@ -349,6 +419,7 @@
       catch (_) { referenceSpace = await xrSession.requestReferenceSpace("viewer"); }
 
       startButton.disabled = true;
+      main.classList.add("xr-active");
       zeroButton.disabled = false;
       gripperButton.disabled = false;
       estopButton.disabled = false;
@@ -356,6 +427,7 @@
       haptics.setSuspended(false);
       status("Tracking", "Hold the phone comfortably, then set the neutral pose.");
       xrSession.addEventListener("end", () => {
+        main.classList.remove("xr-active");
         haptics.setSuspended(true);
         tracking = false;
         release("TRACKING_LOST");
@@ -422,6 +494,12 @@
     function updateRecordingButtons() {
       const active = ["ARMED", "CAPTURING", "PAUSED"].includes(recordingState);
       const waiting = recordingPending !== null;
+      recordingSection.dataset.state = recordingState;
+      episodeStartButton.hidden = recordingState !== "READY";
+      episodeFinishButton.hidden = !active;
+      episodeSaveButton.hidden = recordingState !== "REVIEW";
+      episodeRetryButton.hidden = recordingState !== "REVIEW";
+      episodeDiscardButton.hidden = !active && !["REVIEW", "FAILED"].includes(recordingState);
       episodeStartButton.disabled = waiting || !ready || !tracking || recordingState !== "READY";
       episodeFinishButton.disabled = waiting || !active || recordingFrames < 1;
       episodeSaveButton.disabled = waiting || recordingState !== "REVIEW";
@@ -535,6 +613,39 @@
         "Saving the dataset on the PC — keep this page open until it finishes.",
       );
     });
+    const hapticDebug = document.getElementById("haptic-debug");
+
+    // A direct-from-tap vibration separates "the page never asked" from "the
+    // device declined": if this does not buzz, no amount of feedback will.
+    document.getElementById("vibe-test").addEventListener("click", () => {
+      const supported = typeof navigator.vibrate === "function";
+      const accepted = supported ? navigator.vibrate(600) : false;
+      hapticDebug.textContent =
+        `TEST: api ${supported} | accepted ${accepted} | vis ${document.visibilityState}`;
+      hapticDebug.classList.toggle("bad", !accepted);
+    });
+    setInterval(() => {
+      const h = haptics;
+      const age = h.lastFeedbackAt ? Math.round(performance.now() - h.lastFeedbackAt) : -1;
+      const accepted = h.lastVibrateAccepted === null ? "-" : String(h.lastVibrateAccepted);
+      const parts = [
+        `rx ${h.received}`,
+        `${age < 0 ? "no packet" : age + "ms ago"}`,
+        h.lastFeedbackMode || "-",
+        `int ${h.intensity.toFixed(2)}`,
+        `api ${h.supported}`,
+        `on ${h.enabled}`,
+        `susp ${h.suspended}`,
+        `vibe ${accepted}`,
+        `vis ${document.visibilityState}`,
+      ];
+      if (h.lastError) parts.push(h.lastError);
+      hapticDebug.textContent = parts.join(" | ");
+      const unhealthy = !h.supported || h.suspended || !h.enabled
+        || h.lastVibrateAccepted === false || document.visibilityState !== "visible";
+      hapticDebug.classList.toggle("bad", unhealthy);
+    }, 250);
+
     hapticsButton.addEventListener("click", () => {
       haptics.setEnabled(!haptics.enabled);
       hapticsButton.textContent = `Haptics: ${haptics.enabled ? "On" : "Off"}`;
@@ -571,6 +682,7 @@
       tracking = false;
       release("APP_BACKGROUND");
     });
+    updateRecordingButtons();
     connect().catch(() => setConnected(false));
   </script>
 </body>

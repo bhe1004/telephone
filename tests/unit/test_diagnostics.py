@@ -29,17 +29,35 @@ def test_doctor_is_serializable_and_does_not_create_paths(tmp_path: Path) -> Non
         "python",
         "package:telephone",
         "package:aiohttp",
+        "package:cryptography",
         "package:lerobot",
+        "package:pandas",
+        "package:pyarrow",
         "package:pygame",
         "package:qrcode",
         "camera-preview-display",
         "executable:cloudflared",
         "dashboard-bind",
         "path:dataset",
+        "binary-stack-origin",
+        "native-lan-address",
+        "huggingface-credential",
     }
     assert "Overall:" in report.to_text()
     assert not config.paths.config_dir.exists()
     assert not config.paths.dataset_root.exists()
+
+
+def test_doctor_reports_hf_presence_without_serializing_credential(
+    tmp_path: Path, monkeypatch
+) -> None:
+    secret = "hf_support_report_must_not_include_this_value"
+    monkeypatch.setenv("HF_TOKEN", secret)
+
+    report = run_doctor(_config(tmp_path)).to_json()
+
+    assert "configured via HF_TOKEN" in report
+    assert secret not in report
 
 
 def test_doctor_rejects_file_where_directory_is_required(tmp_path: Path) -> None:

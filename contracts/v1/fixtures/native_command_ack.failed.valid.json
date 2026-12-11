@@ -1,0 +1,19 @@
+{
+  "type": "native_command_ack",
+  "protocol_version": 1,
+  "request_id": "request-stop-001",
+  "client_id": "galaxy-client-0123456789abcdef",
+  "command_seq": 10,
+  "session_id": "session-0123456789abcdef0123456789abcdef",
+  "command": "STOP_SESSION",
+  "status": "FAILED",
+  "duplicate": false,
+  "detail": {
+    "finalization_state": "FAILED"
+  },
+  "error": {
+    "code": "DATASET_FINALIZE_FAILED",
+    "message": "Telephone could not finalize the saved dataset.",
+    "recoverable": true
+  }
+}

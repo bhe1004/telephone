@@ -1,0 +1,8 @@
+{
+  "type": "native_authentication_request",
+  "protocol_version": 1,
+  "request_id": "request-authenticate-001",
+  "client_id": "galaxy-client-0123456789abcdef",
+  "credential": "short",
+  "secret": "credentials-must-not-carry-the-qr-secret"
+}

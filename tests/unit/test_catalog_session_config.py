@@ -27,8 +27,10 @@ def test_runtime_catalog_is_built_from_phase_two_registries_and_matches_schema()
 
     Draft202012Validator(schema).validate(payload)
     validate_runtime_catalog(payload)
-    assert payload["environments"] == [{"id": "LiftCube-v0", "label": "Lift Cube", "version": 1}]
-    assert payload["compatible_pairs"] == [{"environment": "LiftCube-v0", "robot": "Franka-v0"}]
+    # Asserted by containment: adding a task must not break the catalog contract.
+    assert {"id": "LiftCube-v0", "label": "Lift Cube", "version": 1} in payload["environments"]
+    assert {"environment": "LiftCube-v0", "robot": "Franka-v0"} in payload["compatible_pairs"]
+    assert payload["environments"]
     assert [item["id"] for item in payload["observations_by_pair"][0]["options"]] == [
         "state",
         "front",
@@ -131,5 +133,5 @@ def test_unknown_ids_and_boolean_versions_are_rejected_with_allowed_values() -> 
     by_field = {item["field"]: item for item in captured.value.field_errors}
     assert by_field["protocol_version"]["code"] == "unsupported_version"
     assert by_field["session_config_version"]["code"] == "unsupported_version"
-    assert by_field["environment"]["allowed"] == ["LiftCube-v0"]
+    assert "LiftCube-v0" in by_field["environment"]["allowed"]
     assert by_field["robot"]["allowed"] == ["Franka-v0"]

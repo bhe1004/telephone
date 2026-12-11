@@ -2,7 +2,12 @@
 
 from telephone.haptics.contact import MujocoContactMonitor
 from telephone.haptics.detector import ContactDetectorConfig, RobotContactDetector
-from telephone.haptics.mapper import HapticCommand, HapticMapper, HapticMapperConfig
+from telephone.haptics.mapper import (
+    HapticCommand,
+    HapticFeedbackMode,
+    HapticMapper,
+    HapticMapperConfig,
+)
 from telephone.haptics.state import ContactForces, GraspContact, RobotContactState
 
 __all__ = [
@@ -10,6 +15,7 @@ __all__ = [
     "ContactForces",
     "GraspContact",
     "HapticCommand",
+    "HapticFeedbackMode",
     "HapticMapper",
     "HapticMapperConfig",
     "MujocoContactMonitor",

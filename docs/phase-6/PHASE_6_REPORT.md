@@ -43,6 +43,11 @@ Writer는 recording 중 disk reserve를 다시 확인하고 pending journal을 �
 `telephone dev recover DATASET_PATH`로 복구한다. Recording/write 오류는 episode만 FAILED 처리하며
 runner와 WebXR 상태 통신은 유지한다.
 
+Session 종료 시에는 이미 `Save episode`를 마친 episode만 보존하고 현재 ARMED/CAPTURING/PAUSED/REVIEW
+episode는 abort한 뒤 dataset을 finalize한다. Phone의 `End session & save`와 Ctrl+C는 같은 cleanup 경로를
+사용한다. Recorder finalize나 environment resource cleanup이 실패하면 worker 오류를 `runner.stop()`에서
+다시 올려 coordinator와 CLI까지 전파하므로 `Dataset finalized.` 성공 문구를 출력하지 않는다.
+
 WebXR episode command는 persistent client ID, sequence와 execution ack를 사용한다. Ack 유실 시 같은
 sequence를 재전송하므로 page refresh나 double tap이 episode operation을 중복 실행하지 않는다.
 
@@ -58,6 +63,10 @@ telephone webxr --record
 Terminal에 QR과 dataset 경로가 표시된다. WebXR 화면에서 `Start episode`, 조작, `Finish episode`,
 `Save episode` 순서로 저장한다. 현재 WebXR 검증 기본값은 20 episodes이며 정식 앱에서는 session
 설정 화면의 episode 수를 사용한다.
+
+종료 전 현재 episode를 보존하려면 반드시 `Finish episode`와 `Save episode`를 먼저 완료한다. 그 뒤
+`End session & save`를 누르면 PC가 LeRobot dataset을 finalize하고 성공한 경우에만 terminal에
+`Dataset finalized.`를 표시한다.
 
 Replay:
 
@@ -75,8 +84,8 @@ env -u PYTHONPATH -u LD_LIBRARY_PATH python scripts/phase0/validate_contracts.py
 
 결과:
 
-- 113 tests passed
-- total coverage 85%
+- 128 tests passed
+- total coverage 83%
 - 26 protocol fixtures와 data contract 통과
 - 실제 `LiftCube state + front video + action` 생성/LeRobot reload 통과
 - WebXR recording command부터 video episode commit까지 종단간 통과
@@ -85,6 +94,7 @@ env -u PYTHONPATH -u LD_LIBRARY_PATH python scripts/phase0/validate_contracts.py
 - replay가 마지막 action 뒤 final observation까지 비교
 - binary gripper completion/unsafe cancellation, writer failure isolation, sustained-overrun abort 검증
 - pending metadata retry/recovery와 WebXR command deduplication 검증
+- dataset finalize 실패의 runner/coordinator/CLI 오류 전파 회귀 검증
 
 LeRobot 0.4.4/Hugging Face scalar conversion과 TorchVision video deprecation warning은 확인된 upstream
 warning이다. Feature metadata/dtype와 reload 값은 integration test에서 별도로 검증한다.

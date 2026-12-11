@@ -7,9 +7,18 @@ from enum import Enum
 from threading import Event, RLock
 from typing import Any
 
-from telephone.config import RuntimeConfig
+from telephone.config import (
+    RuntimeConfig,
+    apply_dashboard_settings,
+    dashboard_settings,
+    save_config,
+)
 from telephone.coordinator.catalog import build_runtime_catalog
 from telephone.coordinator.control_plane import CoordinatorControlPlane
+from telephone.coordinator.native_control_server import (
+    NativeControlServer,
+    NativeControlServerConfig,
+)
 from telephone.coordinator.session_manager import SessionManager
 from telephone.dashboard.server import DashboardServer
 from telephone.errors import LifecycleError
@@ -18,6 +27,7 @@ from telephone.protocol.messages import ControlEvent, SessionStarted
 from telephone.protocol.pairing import PairingCredential, PairingOffer
 from telephone.teleop.runner import TeleopRunnerConfig
 from telephone.teleop.session import UdpTeleopRuntime, UdpTeleopRuntimeConfig
+from telephone.transports.network import select_advertised_host
 from telephone.transports.udp import UdpSessionConfig
 from telephone.version import __version__
 
@@ -37,11 +47,16 @@ class Coordinator:
         session_runtime_factory: Callable[..., Any] | None = None,
         catalog_transports: tuple[str, ...] | None = None,
         environment_render_mode: str | None = None,
+        native_control_enabled: bool = True,
     ):
         self.config = config
         self.sessions = SessionManager()
         transports = ("udp",) if catalog_transports is None else catalog_transports
-        self.catalog = build_runtime_catalog(transports=transports, haptic_modes=HAPTIC_MODES)
+        self.catalog = build_runtime_catalog(
+            dataset_profiles=config.dataset_profile_ids,
+            transports=transports,
+            haptic_modes=HAPTIC_MODES,
+        )
         def create_udp_session_runtime(*, environment, session_id, credential, config):
             from telephone.datasets.factory import create_session_recorder
 
@@ -49,7 +64,7 @@ class Coordinator:
             recorder = create_session_recorder(
                 environment=environment,
                 session_config=config,
-                dataset_root=self.config.paths.dataset_root,
+                dataset_root=self.config.dataset_root_for(config.dataset_profile),
                 transport="udp",
                 action_config=action_config,
             )
@@ -72,6 +87,9 @@ class Coordinator:
                 credential=credential,
                 haptics_enabled=config.haptics_enabled,
                 recorder=recorder,
+                require_camera_configuration=bool(environment.camera_ids()),
+                camera_preview_enabled=True,
+                gui_on_main_thread=True,
                 config=udp_runtime_config,
             )
 
@@ -88,11 +106,26 @@ class Coordinator:
         self._lock = RLock()
         self._stop_event = Event()
         self._state = CoordinatorState.STOPPED
+        self._saved_config = config
         self.dashboard = DashboardServer(
             host=config.dashboard_host,
             port=config.dashboard_port,
             status_provider=self.status,
+            settings_provider=self._dashboard_settings,
+            settings_updater=self._save_dashboard_settings,
         )
+        self.native_control: NativeControlServer | None = None
+        if native_control_enabled and "udp" in transports:
+            advertised_host = select_advertised_host(config.native_control_advertised_host)
+            self.native_control = NativeControlServer(
+                backend=self,
+                config=NativeControlServerConfig(
+                    bind_host=config.native_control_bind_host,
+                    bind_port=config.native_control_bind_port,
+                    advertised_host=advertised_host,
+                    udp_packet_timeout_ms=max(1, round(config.udp_packet_timeout_s * 1000)),
+                ),
+            )
 
     @property
     def state(self) -> CoordinatorState:
@@ -101,6 +134,7 @@ class Coordinator:
 
     def status(self) -> dict[str, Any]:
         control_plane = self.control_plane.status()
+        native_metrics = None if self.native_control is None else self.native_control.metrics()
         return {
             "version": __version__,
             "state": self.state.value,
@@ -109,8 +143,36 @@ class Coordinator:
                 "pairing": True,
                 "teleoperation": True,
                 "recording": True,
+                "native_control": self.native_control is not None,
             },
+            "native_control": (
+                None
+                if native_metrics is None
+                else {
+                    "running": self.native_control.running,
+                    "connected": native_metrics.connected,
+                    "authenticated": native_metrics.authenticated,
+                    "messages_received": native_metrics.messages_received,
+                    "messages_sent": native_metrics.messages_sent,
+                    "rejected_connections": native_metrics.rejected_connections,
+                    "malformed_messages": native_metrics.malformed_messages,
+                    "authentication_failures": native_metrics.authentication_failures,
+                }
+            ),
         }
+
+    def _dashboard_settings(self) -> dict[str, Any]:
+        with self._lock:
+            settings = dashboard_settings(self._saved_config)
+            restart_required = self._saved_config != self.config
+        return {**settings, "restart_required": restart_required}
+
+    def _save_dashboard_settings(self, payload: object) -> dict[str, Any]:
+        with self._lock:
+            updated = apply_dashboard_settings(self._saved_config, payload)
+            save_config(updated)
+            self._saved_config = updated
+        return {**dashboard_settings(updated), "restart_required": updated != self.config}
 
     def start(self) -> None:
         with self._lock:
@@ -122,9 +184,18 @@ class Coordinator:
             self._stop_event.clear()
         try:
             self.dashboard.start()
-            self.control_plane.start(endpoint="inprocess://telephone")
+            if self.native_control is not None:
+                self.native_control.start()
+            endpoint = (
+                "inprocess://telephone"
+                if self.native_control is None
+                else self.native_control.endpoint
+            )
+            self.control_plane.start(endpoint=endpoint)
         except Exception:
             self.control_plane.stop()
+            if self.native_control is not None:
+                self.native_control.stop()
             self.dashboard.stop()
             with self._lock:
                 self._state = CoordinatorState.STOPPED
@@ -152,21 +223,27 @@ class Coordinator:
                 return
             self._state = CoordinatorState.STOPPING
             self._stop_event.set()
-        dashboard_error: Exception | None = None
+        cleanup_error: Exception | None = None
+        if self.native_control is not None:
+            try:
+                self.native_control.stop()
+            except Exception as error:
+                cleanup_error = error
         try:
             self.control_plane.stop()
         except Exception as error:  # continue closing the dashboard
-            dashboard_error = error
+            if cleanup_error is None:
+                cleanup_error = error
         try:
             self.dashboard.stop()
         except Exception as error:  # cleanup must complete state transition
-            if dashboard_error is None:
-                dashboard_error = error
+            if cleanup_error is None:
+                cleanup_error = error
         finally:
             with self._lock:
                 self._state = CoordinatorState.STOPPED
-        if dashboard_error is not None:
-            raise dashboard_error
+        if cleanup_error is not None:
+            raise cleanup_error
 
     def pairing_offer(self) -> PairingOffer:
         return self.control_plane.pairing_offer()
@@ -183,6 +260,14 @@ class Coordinator:
             secret=secret,
             client_id=client_id,
         )
+
+    def authenticate_app(self, credential: str, *, client_id: str) -> PairingCredential:
+        return self.control_plane.authenticate_app(credential, client_id=client_id)
+
+    def native_pairing_uri(self) -> str:
+        if self.native_control is None:
+            raise LifecycleError("Native app control is disabled for this coordinator.")
+        return self.native_control.pairing_qr(self.pairing_offer()).to_uri()
 
     def runtime_catalog(self, credential: str) -> dict[str, Any]:
         return self.control_plane.get_catalog(credential)
@@ -202,6 +287,41 @@ class Coordinator:
             session_id=session_id,
             command=command,
         )
+
+    def configure_app_cameras(
+        self,
+        credential: str,
+        *,
+        session_id: str,
+        camera_ids: tuple[str, ...],
+        adjust_on_pc: bool,
+    ) -> dict[str, Any]:
+        return self.control_plane.configure_cameras(
+            credential,
+            session_id=session_id,
+            camera_ids=camera_ids,
+            adjust_on_pc=adjust_on_pc,
+        )
+
+    def execute_app_recording_command(
+        self,
+        credential: str,
+        *,
+        session_id: str,
+        command: str,
+        client_id: str,
+        command_seq: int,
+    ) -> dict[str, Any]:
+        return self.control_plane.execute_recording_command(
+            credential,
+            session_id=session_id,
+            command=command,
+            client_id=client_id,
+            command_seq=command_seq,
+        )
+
+    def process_gui_events(self) -> None:
+        self.control_plane.process_gui_events()
 
     def control_events(self, credential: str, *, after_sequence: int = -1) -> tuple[ControlEvent, ...]:
         return self.control_plane.events(credential, after_sequence=after_sequence)

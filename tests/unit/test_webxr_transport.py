@@ -173,6 +173,9 @@ def test_webxr_record_ui_requires_neutral_pose_before_start_episode() -> None:
         in page
     )
     assert "Press 3 · Start episode before controlling the robot." in page
+    assert 'episodeStartButton.hidden = recordingState !== "READY";' in page
+    assert 'episodeFinishButton.hidden = !active;' in page
+    assert 'main.classList.add("xr-active");' in page
 
 
 def test_webxr_camera_configuration_is_validated_and_queued() -> None:

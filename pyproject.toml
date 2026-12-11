@@ -23,6 +23,7 @@ classifiers = [
 ]
 dependencies = [
   "aiohttp>=3.10,<4",
+  "cryptography>=45,<47",
   "lerobot==0.4.4",
   "mujoco==3.10.0",
   # GUI build (Qt HighGUI) — the PC camera preview uses cv2.imshow, which the
@@ -54,6 +55,7 @@ telephone = ["py.typed"]
 "telephone.dashboard.static" = ["*.html"]
 "telephone.transports.static" = ["*.html"]
 "telephone.envs.task.lift_cube.assets" = ["*.xml"]
+"telephone.envs.task.surface_trace.assets" = ["*.xml"]
 "telephone.robots.assets.fr3" = ["*.xml", "*.md", "*.png", "LICENSE", "assets/*.obj", "assets/*.stl"]
 
 [tool.pytest.ini_options]

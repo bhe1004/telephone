@@ -39,6 +39,19 @@ CONTROL_FIELDS = frozenset(
         "auth_tag",
     }
 )
+HAPTIC_FIELDS = frozenset(
+    {
+        "type",
+        "protocol_version",
+        "session_id",
+        "feedback_seq",
+        "source_timestamp_ns",
+        "mode",
+        "intensity",
+        "ttl_ms",
+        "auth_tag",
+    }
+)
 
 
 def _pack_u64(value: Any, name: str) -> bytes:
@@ -119,6 +132,11 @@ def _authentication_preimage(payload: dict[str, Any]) -> bytes:
     raise ValueError("Authenticated UDP payload has an unsupported type.")
 
 
+def authentication_preimage(payload: dict[str, Any]) -> bytes:
+    """Return the protocol-v1 typed HMAC preimage for cross-language tests."""
+    return _authentication_preimage(payload)
+
+
 def _session_key(credential: str, session_id: str) -> bytes:
     if not credential or not session_id:
         raise ValueError("credential and session_id must be non-empty.")
@@ -132,7 +150,7 @@ def sign_payload(payload: dict[str, Any], credential: str) -> str:
         raise ValueError("Authenticated UDP payload requires session_id.")
     return hmac.new(
         _session_key(credential, session_id),
-        _authentication_preimage(payload),
+        authentication_preimage(payload),
         hashlib.sha256,
     ).hexdigest()
 
@@ -261,6 +279,61 @@ def encode_haptic_packet(state: HapticState, credential: str) -> bytes:
     payload = state.as_payload()
     payload["type"] = UDP_FEEDBACK_TYPE
     return encode_authenticated(payload, credential)
+
+
+def decode_haptic_packet(
+    data: bytes,
+    *,
+    credential: str,
+    expected_session_id: str,
+) -> HapticState:
+    try:
+        decoded = data.decode("utf-8")
+        payload = json.loads(decoded)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ProtocolError("UDP haptic packet must be a UTF-8 JSON object.") from error
+    if not isinstance(payload, dict):
+        raise ProtocolError("UDP haptic packet must be a JSON object.")
+    unknown = set(payload) - HAPTIC_FIELDS
+    missing = HAPTIC_FIELDS - set(payload)
+    if unknown or missing:
+        raise ProtocolError(
+            f"UDP haptic fields mismatch; missing={sorted(missing)}, unknown={sorted(unknown)}."
+        )
+    if payload.get("type") != UDP_FEEDBACK_TYPE:
+        raise ProtocolError(f"type must be {UDP_FEEDBACK_TYPE!r}.")
+    if payload.get("protocol_version") != PROTOCOL_VERSION:
+        raise ProtocolError(f"Runtime requires protocol version {PROTOCOL_VERSION}.")
+    session_id = payload.get("session_id")
+    if session_id != expected_session_id:
+        raise AuthenticationError("UDP haptic packet belongs to a different session.")
+
+    feedback_seq = _integer(payload, "feedback_seq")
+    source_timestamp_ns = _integer(payload, "source_timestamp_ns")
+    ttl_ms = _integer(payload, "ttl_ms")
+    mode = payload.get("mode")
+    intensity = payload.get("intensity")
+    if not isinstance(mode, str):
+        raise ProtocolError("UDP haptic mode must be a string.")
+    if isinstance(intensity, bool) or not isinstance(intensity, (int, float)):
+        raise ProtocolError("UDP haptic intensity must be numeric.")
+    numeric_intensity = float(intensity)
+    if not math.isfinite(numeric_intensity) or not 0.0 <= numeric_intensity <= 1.0:
+        raise ProtocolError("UDP haptic intensity must be finite and within [0, 1].")
+    if not isinstance(ttl_ms, int) or not 1 <= ttl_ms <= 1000:
+        raise ProtocolError("UDP haptic ttl_ms must be within [1, 1000].")
+    verify_auth_tag(payload, credential)
+    try:
+        return HapticState(
+            session_id=session_id,
+            feedback_seq=feedback_seq,
+            source_timestamp_ns=source_timestamp_ns,
+            mode=mode,
+            intensity=numeric_intensity,
+            ttl_ms=ttl_ms,
+        )
+    except ValueError as error:
+        raise ProtocolError(str(error)) from error
 
 
 def build_control_payload(

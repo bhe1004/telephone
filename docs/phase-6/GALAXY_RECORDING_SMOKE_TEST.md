@@ -18,6 +18,8 @@ Terminal의 QR을 Galaxy에서 열고 다음 순서로 진행한다.
 6. 다시 Hold하고 cube를 들어 올린다.
 7. `Finish episode`
 8. 상태와 success를 확인한 뒤 `Save episode` 또는 `Retry episode`
+9. 저장할 episode를 모두 `Save episode`한 뒤 `End session & save`
+10. PC terminal에 `Dataset finalized.`가 표시될 때까지 종료하지 않는다.
 
 ## 확인 항목
 
@@ -48,3 +50,5 @@ Replay에서 MuJoCo 환경이 열리고 저장된 30 Hz action이 같은 초기 
 - episode를 하나도 Save하지 않은 session의 빈 dataset directory는 정리된다.
 - LeRobot commit 직후 metadata 오류가 있었다면 disk 문제를 해결하고 `Save`를 다시 누른다.
 - 프로세스가 그 사이 종료됐다면 `telephone dev recover DATASET_PATH`를 실행한 뒤 replay한다.
+- `End session & save`는 저장 완료 episode를 finalize하지만 현재 미저장 episode를 자동 저장하지 않는다.
+- Finalize가 실패하면 `Dataset finalized.`가 출력되지 않고 CLI 오류가 표시되어야 한다.

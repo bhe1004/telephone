@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://telephone.local/contracts/v1/conformance/android_result.schema.json",
+  "title": "Telephone Android conformance result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "type",
+    "bundle_version",
+    "protocol_version",
+    "implementation",
+    "implementation_version",
+    "fixture_results",
+    "udp_hmac_results",
+    "soak_result",
+    "burst_result"
+  ],
+  "properties": {
+    "type": {"const": "android_conformance_result"},
+    "bundle_version": {"const": 1},
+    "protocol_version": {"const": 1},
+    "implementation": {"type": "string", "minLength": 1, "maxLength": 128},
+    "implementation_version": {"type": "string", "minLength": 1, "maxLength": 64},
+    "fixture_results": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["fixture", "accepted"],
+        "properties": {
+          "fixture": {"type": "string", "pattern": "^[a-z0-9_.-]+\\.json$"},
+          "accepted": {"type": "boolean"}
+        }
+      }
+    },
+    "udp_hmac_results": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "auth_tag"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9_]+$"},
+          "auth_tag": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        }
+      }
+    },
+    "soak_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["duration_s", "target_rate_hz", "packets_attempted", "max_outbound_queue_depth", "stale_packets_sent"],
+      "properties": {
+        "duration_s": {"type": "number", "minimum": 600},
+        "target_rate_hz": {"const": 50},
+        "packets_attempted": {"type": "integer", "minimum": 30000},
+        "max_outbound_queue_depth": {"type": "integer", "minimum": 0, "maximum": 1},
+        "stale_packets_sent": {"const": 0}
+      }
+    },
+    "burst_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target_rate_hz", "packets_attempted", "max_outbound_queue_depth", "stale_packets_sent", "latest_pose_delivered"],
+      "properties": {
+        "target_rate_hz": {"const": 100},
+        "packets_attempted": {"type": "integer", "minimum": 100},
+        "max_outbound_queue_depth": {"type": "integer", "minimum": 0, "maximum": 1},
+        "stale_packets_sent": {"const": 0},
+        "latest_pose_delivered": {"const": true}
+      }
+    }
+  }
+}

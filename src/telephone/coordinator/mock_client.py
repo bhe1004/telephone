@@ -65,6 +65,21 @@ class MockAppClient:
             command=command,
         )
 
+    def configure_cameras(
+        self,
+        camera_ids: tuple[str, ...],
+        *,
+        adjust_on_pc: bool = False,
+    ) -> dict[str, Any]:
+        if self.session_id is None:
+            raise AuthenticationError("Mock app has no active session.")
+        return self.coordinator.configure_app_cameras(
+            self._credential(),
+            session_id=self.session_id,
+            camera_ids=camera_ids,
+            adjust_on_pc=adjust_on_pc,
+        )
+
     def events(self, *, after_sequence: int = -1) -> tuple[ControlEvent, ...]:
         return self.coordinator.control_events(self._credential(), after_sequence=after_sequence)
 

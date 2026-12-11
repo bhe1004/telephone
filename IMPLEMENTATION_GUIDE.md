@@ -528,11 +528,13 @@ Dataset recording에 image가 필요하면 human viewer와 별개로 offscreen c
 Session 시작 전에는 environment가 광고한 world camera 중 최대 3대까지 선택하고 pose를 확정할 수 있다.
 선택 결과, image key, 해상도와 pose는 첫 episode 전에 고정되며 episode 도중 바뀌지 않는다.
 
-Camera setup에서는 physics와 recorder를 시작하지 않는다. 하나의 Pygame window가 실제 observation
-frame과 collision-free red camera marker를 포함한 fixed overview를 좌우로 표시한다. MuJoCo human
-viewer도 전체 scene 확인용으로 함께 표시한다. LeRobot 0.4.4가 `opencv-python-headless`를 직접 요구하므로 GUI
-window와 keyboard event loop는 Pygame이 담당한다. Live preview와 recorder는 같은 cached RGB
-frame을 사용하며 중복 렌더링하지 않는다.
+Camera setup에서는 physics와 recorder를 시작하지 않는다. OpenCV HighGUI window에는 현재 선택한
+camera의 실제 observation frame과 조작 안내를 표시하고, 별도 MuJoCo human viewer에는 전체 scene과
+collision-free red camera position/forward marker를 표시한다. Keyboard 입력과 두 GUI event loop는 CLI
+main thread가 처리하며, pose 변경 이벤트마다 active camera frame과 MuJoCo marker를 함께 갱신한다.
+모든 camera를 확정하면 MuJoCo viewer와 선택 camera의 live mosaic를 유지한다. Live preview와 recorder는
+같은 cached RGB frame을 사용하며 중복 렌더링하지 않는다. `PygameCameraWindow`는 fallback 구현으로
+남아 있지만 현재 WebXR 실행 경로의 기본 backend는 아니다.
 
 ### 7.3 action 의미
 
@@ -752,7 +754,11 @@ UDP payload authentication은 ADR 0005에서 다음과 같이 고정한다.
 - control wire type `udp_control`, feedback wire type `udp_haptic`
 - sequence/timestamp는 signed 64-bit non-negative integer
 
-`contracts/v1/fixtures/udp_control.valid.json`과 `udp_haptic.valid.json`이 native app도 실행해야 하는 test vector다. 현재 인증 없는 UDP developer mode는 제공하지 않는다.
+`contracts/v1/fixtures/udp_control.valid.json`과 `udp_haptic.valid.json` 및
+`contracts/v1/conformance/udp_hmac_vectors.json`의 4개 golden vector를 native app도 실행한다. 전체
+fixture 기대 결과는 `android_conformance_manifest.json`에 있고 Android-generated 결과는
+`scripts/phase7/run_android_conformance.py`로 검사한다. 현재 인증 없는 UDP developer mode는 제공하지
+않는다.
 
 ### 8.5 Runtime catalog와 session negotiation
 
@@ -933,8 +939,9 @@ Galaxy WebXR는 native app 제작 전 공통 runtime을 실제 기기로 검증�
 제거된 legacy demo와 독립적으로 Coordinator가 선택한 `LiftCube-v0 + Franka-v0`,
 `PhoneActionAdapter`와 `TeleopRunner`를 그대로 사용한다. `telephone webxr`는 현재 catalog의 첫
 compatible pair로 in-process test client session을 만들지만 runner와 recorder는 browser가 camera
-0~3대와 PC 조정 여부를 제출하고 setup이 끝난 뒤에만 시작한다. Phase 7 network control endpoint가
-완성되면 이 임시 WebXR camera configuration message를 정식 app session request로 통합한다.
+0~3대와 PC 조정 여부를 제출하고 setup이 끝난 뒤에만 시작한다. Phase 7 native app은 별도의 app-only
+QR, pinned WSS와 reliable native command schema를 사용한다. WebXR camera message는 test adapter
+전용이며 native protocol로 통합하거나 복제하지 않는다.
 
 기능:
 
@@ -1197,6 +1204,8 @@ while env_is_active:
 - viewer 종료, `KeyboardInterrupt`, session worker failure를 구분
 - exception 여부와 관계없이 writer, session, env, tunnel 순서로 정리
 - cleanup 중 한 실패가 다른 cleanup을 막지 않음
+- recorder finalize 또는 resource cleanup 실패는 worker 내부에 숨기지 않고 coordinator/CLI까지 전파
+- CLI는 writer finalize 성공이 확인된 뒤에만 `Dataset finalized.`를 출력
 - overruns와 packet age를 metric으로 기록
 
 Coordinator가 app session을 위해 생성한 environment, session, writer의 lifecycle을 모두 소유하고 닫는다. 외부 policy용 environment factory는 사용자가 `close()` 또는 context manager로 닫는다.
@@ -1330,6 +1339,8 @@ Native app과 Galaxy WebXR 검증 client는 다음을 제공한다.
 - 저장 전 schema validation
 - 중단 시 현재 episode abort, 완료 episode 보존
 - disk space 부족과 writer failure의 명확한 복구 안내
+- session 종료는 저장 완료 episode를 finalize하고 저장하지 않은 현재 episode는 abort
+- app은 finalize 성공 응답 전 dataset 저장 완료를 표시하지 않음
 
 Writer는 매 30 frame과 save 전에 128 MiB reserve를 재확인한다. Episode commit 전 pending journal을
 fsync하고 LeRobot commit 후 Telephone metadata 쓰기가 실패하면 동일한 Save 명령으로 metadata commit만
@@ -1352,9 +1363,14 @@ LeRobot                 0.4.4
 MuJoCo                  3.10.0
 Pinocchio               4.0.0
 NumPy                   2.2.6
-opencv-python-headless  4.12.0.88
-Pygame                  2.6.1
+opencv-python           4.12.0.88 (현재 OpenCV/Qt camera GUI)
+Pygame                  2.6.1 (비활성 fallback backend)
 ```
+
+LeRobot 0.4.4는 `opencv-python-headless`를 전이 의존성으로 선언한다. 현재 GUI wheel과 headless wheel은
+같은 `cv2` package 파일을 소유하므로 둘을 동시에 설치하는 구성은 release dependency로 확정하지 않았다.
+개발 환경은 GUI `opencv-python`을 마지막에 설치해 camera setup을 검증하며, clean install과 `pip check`를
+동시에 만족하는 배포 경계는 Phase 9 release hardening에서 해결해야 한다.
 
 Phase 1에서 PyPI `pin==4.0.0`, MuJoCo 3.10.0과 LeRobot 0.4.4를 NumPy 2.2.6에서 함께 실행해 Pinocchio model 생성/FK와 LeRobot image/video round trip을 확인했다. 따라서 Rerun의 NumPy 2 metadata와 충돌하지 않는 단일-process 기준선을 채택한다. Rerun은 LeRobot의 전이 의존성일 뿐 Telephone 코드나 제품 기능에서는 사용하지 않는다. 상세 결정은 `docs/adr/0002-python310-numpy2-baseline.md`에 기록한다.
 

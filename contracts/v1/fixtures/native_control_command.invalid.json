@@ -1,0 +1,12 @@
+{
+  "type": "native_control_command",
+  "protocol_version": 1,
+  "request_id": "request-save-001",
+  "client_id": "galaxy-client-0123456789abcdef",
+  "command_seq": 8,
+  "session_id": "session-0123456789abcdef0123456789abcdef",
+  "command": "SAVE_EPISODE",
+  "payload": {
+    "camera_ids": ["front"]
+  }
+}

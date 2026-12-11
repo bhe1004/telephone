@@ -1,0 +1,47 @@
+{
+  "type": "native_catalog_response",
+  "protocol_version": 1,
+  "request_id": "request-catalog-001",
+  "catalog": {
+    "type": "runtime_catalog",
+    "protocol_version": 1,
+    "session_config_version": 1,
+    "environments": [
+      {"id": "LiftCube-v0", "label": "Lift Cube", "version": 1}
+    ],
+    "robots": [
+      {
+        "id": "Franka-v0",
+        "label": "Franka Research 3",
+        "version": 1,
+        "capabilities": ["cartesian_pose", "parallel_gripper", "finger_contacts"]
+      }
+    ],
+    "compatible_pairs": [
+      {"environment": "LiftCube-v0", "robot": "Franka-v0"}
+    ],
+    "observations_by_pair": [
+      {
+        "environment": "LiftCube-v0",
+        "robot": "Franka-v0",
+        "options": [
+          {
+            "id": "state",
+            "dataset_key": "observation.state",
+            "shape": [22],
+            "dtype": "float32",
+            "description": "Joint state, end-effector pose and gripper state",
+            "required": true,
+            "default": true
+          }
+        ]
+      }
+    ],
+    "dataset_profiles": ["default"],
+    "capabilities": {
+      "modes": ["teleop", "record"],
+      "transports": ["udp"],
+      "haptic_modes": ["NONE", "BODY_COLLISION", "GRASP_HOLD"]
+    }
+  }
+}

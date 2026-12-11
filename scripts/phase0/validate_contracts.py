@@ -6,8 +6,10 @@ import json
 import math
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
 
 from telephone.protocol.udp import verify_auth_tag
 
@@ -15,37 +17,22 @@ ROOT = Path(__file__).resolve().parents[2]
 CONTRACT_ROOT = ROOT / "contracts" / "v1"
 SCHEMA_ROOT = CONTRACT_ROOT / "schemas"
 FIXTURE_ROOT = CONTRACT_ROOT / "fixtures"
+CONFORMANCE_MANIFEST = CONTRACT_ROOT / "android_conformance_manifest.json"
 UDP_CONTRACT_CREDENTIAL = "phase4-contract-credential-0123456789abcdef"
 
 
-CASES = (
-    ("pairing_offer.schema.json", "pairing_offer.valid.json", True),
-    ("pairing_offer.schema.json", "pairing_offer.invalid.json", False),
-    ("pairing_accepted.schema.json", "pairing_accepted.valid.json", True),
-    ("pairing_accepted.schema.json", "pairing_accepted.invalid.json", False),
-    ("data_sample.schema.json", "data_sample.valid.json", True),
-    ("data_sample.schema.json", "data_sample.invalid.json", False),
-    ("runtime_catalog.schema.json", "runtime_catalog.valid.json", True),
-    ("runtime_catalog.schema.json", "runtime_catalog.invalid.json", False),
-    ("start_session.schema.json", "start_session.teleop.valid.json", True),
-    ("start_session.schema.json", "start_session.teleop.observations.invalid.json", False),
-    ("start_session.schema.json", "start_session.record.valid.json", True),
-    ("start_session.schema.json", "start_session.record.defaults.valid.json", True),
-    ("start_session.schema.json", "start_session.record.invalid.json", False),
-    ("session_result.schema.json", "session_result.started.valid.json", True),
-    ("session_result.schema.json", "session_result.rejected.valid.json", True),
-    ("session_result.schema.json", "session_result.invalid.json", False),
-    ("control_event.schema.json", "control_event.valid.json", True),
-    ("control_event.schema.json", "control_event.invalid.json", False),
-    ("teleop_snapshot.schema.json", "teleop_snapshot.valid.json", True),
-    ("teleop_snapshot.schema.json", "teleop_snapshot.invalid.json", False),
-    ("haptic_state.schema.json", "haptic_state.valid.json", True),
-    ("haptic_state.schema.json", "haptic_state.invalid.json", False),
-    ("udp_control.schema.json", "udp_control.valid.json", True),
-    ("udp_control.schema.json", "udp_control.invalid.json", False),
-    ("udp_haptic.schema.json", "udp_haptic.valid.json", True),
-    ("udp_haptic.schema.json", "udp_haptic.invalid.json", False),
-)
+def _load_manifest_cases() -> tuple[tuple[str, str, bool], ...]:
+    manifest = json.loads(CONFORMANCE_MANIFEST.read_text(encoding="utf-8"))
+    cases = []
+    for item in manifest["fixture_cases"]:
+        expected = item["expected"]
+        if expected not in {"ACCEPT", "REJECT"}:
+            raise ValueError(f"Unsupported conformance outcome: {expected!r}")
+        cases.append((item["schema"], item["fixture"], expected == "ACCEPT"))
+    return tuple(cases)
+
+
+CASES = _load_manifest_cases()
 
 
 def load_json(path: Path) -> Any:
@@ -140,6 +127,10 @@ def validate_runtime_catalog(instance: dict[str, Any]) -> None:
         raise AssertionError("observation catalogs and compatible pairs must match exactly")
 
 
+def validate_native_catalog_response(instance: dict[str, Any]) -> None:
+    validate_runtime_catalog(instance["catalog"])
+
+
 def validate_start_session(instance: dict[str, Any]) -> None:
     if (
         "observations" in instance
@@ -160,6 +151,38 @@ def validate_udp_wire(instance: dict[str, Any]) -> None:
     verify_auth_tag(instance, UDP_CONTRACT_CREDENTIAL)
 
 
+def validate_native_pairing_qr(instance: dict[str, Any]) -> None:
+    endpoint = urlsplit(instance["endpoint"])
+    if endpoint.scheme != "wss" or endpoint.path != "/v1/control":
+        raise AssertionError("native pairing endpoint must be the pinned WSS control path")
+    if endpoint.hostname in {None, "0.0.0.0", "::", "localhost"}:
+        raise AssertionError("native pairing endpoint must advertise a routable LAN host")
+    try:
+        port = endpoint.port
+    except ValueError as error:
+        raise AssertionError("native pairing endpoint port is invalid") from error
+    if port is None or not 1 <= port <= 65535:
+        raise AssertionError("native pairing endpoint must include a valid port")
+
+
+def validate_native_session_started(instance: dict[str, Any]) -> None:
+    transport = instance["transport"]
+    if transport["host"] in {"0.0.0.0", "::", "localhost"}:
+        raise AssertionError("native UDP transport must advertise a routable LAN host")
+
+
+def validate_native_app_status(instance: dict[str, Any]) -> None:
+    finalization = instance["finalization"]
+    if finalization["state"] == "FAILED" and finalization["error"] is None:
+        raise AssertionError("failed finalization must include an actionable error")
+    if instance["session_state"] == "IDLE" and instance["session_id"] is not None:
+        raise AssertionError("idle native app status cannot retain a session ID")
+    if instance["session_state"] == "IDLE" and instance["teleop"] is not None:
+        raise AssertionError("idle native app status cannot retain teleop state")
+    if instance["session_state"] != "IDLE" and instance["teleop"] is None:
+        raise AssertionError("active native app status must expose authoritative teleop state")
+
+
 SEMANTIC_VALIDATORS = {
     "data_sample.schema.json": validate_data_sample,
     "runtime_catalog.schema.json": validate_runtime_catalog,
@@ -167,17 +190,46 @@ SEMANTIC_VALIDATORS = {
     "teleop_snapshot.schema.json": validate_teleop_snapshot,
     "udp_control.schema.json": validate_udp_wire,
     "udp_haptic.schema.json": validate_udp_wire,
+    "native_pairing_qr.schema.json": validate_native_pairing_qr,
+    "native_catalog_response.schema.json": validate_native_catalog_response,
+    "native_session_started.schema.json": validate_native_session_started,
+    "native_app_status.schema.json": validate_native_app_status,
 }
 
 
 def main() -> None:
     validate_data_contract()
     passed = 0
+    schemas = {
+        path.name: load_json(path)
+        for path in SCHEMA_ROOT.glob("*.schema.json")
+    }
+    registry = Registry().with_resources(
+        (
+            schema["$id"],
+            Resource.from_contents(schema),
+        )
+        for schema in schemas.values()
+    )
+
+    fixture_names = [fixture_name for _, fixture_name, _ in CASES]
+    if len(fixture_names) != len(set(fixture_names)):
+        raise AssertionError("Android conformance manifest contains duplicate fixtures.")
+    actual_fixture_names = {path.name for path in FIXTURE_ROOT.glob("*.json")}
+    declared_fixture_names = set(fixture_names)
+    if actual_fixture_names != declared_fixture_names:
+        missing = sorted(actual_fixture_names - declared_fixture_names)
+        unknown = sorted(declared_fixture_names - actual_fixture_names)
+        raise AssertionError(
+            f"Android conformance fixture manifest mismatch; undeclared={missing}, missing={unknown}."
+        )
 
     for schema_name, fixture_name, expected_valid in CASES:
-        schema = load_json(SCHEMA_ROOT / schema_name)
+        if schema_name not in schemas:
+            raise AssertionError(f"Conformance manifest references unknown schema: {schema_name}")
+        schema = schemas[schema_name]
         Draft202012Validator.check_schema(schema)
-        validator = Draft202012Validator(schema)
+        validator = Draft202012Validator(schema, registry=registry)
         instance = load_json(FIXTURE_ROOT / fixture_name)
         errors = sorted(validator.iter_errors(instance), key=lambda error: list(error.path))
 

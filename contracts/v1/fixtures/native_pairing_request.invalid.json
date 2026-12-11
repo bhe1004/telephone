@@ -1,0 +1,8 @@
+{
+  "type": "native_pairing_request",
+  "protocol_version": 1,
+  "request_id": "request-pair-001",
+  "pairing_session_id": "pair-0123456789abcdef0123456789abcdef",
+  "secret": "short",
+  "client_id": "invalid client id"
+}

@@ -1,0 +1,21 @@
+{
+  "type": "native_app_status",
+  "protocol_version": 1,
+  "sequence": 0,
+  "timestamp_ns": 1000000000,
+  "session_id": null,
+  "session_state": "IDLE",
+  "mode": null,
+  "teleop": null,
+  "camera_setup": {
+    "state": "NOT_REQUIRED",
+    "camera_ids": [],
+    "error": null
+  },
+  "recording": null,
+  "finalization": {
+    "state": "NOT_REQUESTED",
+    "error": null
+  },
+  "error": null
+}

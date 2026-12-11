@@ -1,0 +1,10 @@
+{
+  "type": "native_error_response",
+  "protocol_version": 1,
+  "request_id": "request-pair-002",
+  "error": {
+    "code": "PAIRING_REJECTED",
+    "message": "The one-time pairing offer is invalid or expired.",
+    "recoverable": true
+  }
+}

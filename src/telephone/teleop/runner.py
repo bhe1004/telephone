@@ -11,7 +11,13 @@ from typing import Any, Protocol
 
 import numpy as np
 
-from telephone.datasets.commands import RecordingCommand, RecordingCommandRequest
+from telephone.control.disturbance import DisturbanceEstimate
+from telephone.datasets.commands import (
+    RecordingCommand,
+    RecordingCommandCompletion,
+    RecordingCommandRequest,
+    RecordingCommandResult,
+)
 from telephone.datasets.recorder import ActiveTimeRecorder
 from telephone.errors import RecordingError, TransportError
 from telephone.haptics.detector import RobotContactDetector
@@ -32,6 +38,8 @@ class RunnerEnvironment(Protocol):
     def get_ee_pose(self): ...
 
     def get_contact_forces(self) -> ContactForces: ...
+
+    def get_disturbance(self) -> DisturbanceEstimate: ...
 
     def render(self): ...
 
@@ -74,6 +82,9 @@ class TeleopRunnerMetrics:
     haptic_intensity: float
     body_contact_force_n: float
     grasp_contact_force_n: float
+    external_force_n: float
+    disturbance_reason: str
+    haptic_level: int
     haptic_messages_sent: int
     recording_state: str | None
     recording_frames: int
@@ -125,6 +136,8 @@ class TeleopRunner:
         self._haptic_intensity = 0.0
         self._body_contact_force_n = 0.0
         self._grasp_contact_force_n = 0.0
+        self._external_force_n = 0.0
+        self._disturbance_reason = "unavailable"
         self._haptic_messages_sent = 0
         self._recording_commands: SimpleQueue[RecordingCommandRequest] = SimpleQueue()
         self._recording_error: str | None = None
@@ -151,6 +164,8 @@ class TeleopRunner:
             self._haptic_intensity = 0.0
             self._body_contact_force_n = 0.0
             self._grasp_contact_force_n = 0.0
+            self._external_force_n = 0.0
+            self._disturbance_reason = "unavailable"
             self._haptic_messages_sent = 0
             self._recording_error = None
             self._last_recording_status = None
@@ -180,6 +195,17 @@ class TeleopRunner:
                 raise TransportError("Teleoperation runner did not stop within 3 seconds.")
         elif thread is None and self.recorder is not None:
             self.recorder.close()
+        with self._lock:
+            worker_error = self._worker_error
+            exit_reason = self._exit_reason
+        if worker_error is not None:
+            if exit_reason == "resource_cleanup_error":
+                message = "Teleoperation runner resource cleanup failed."
+            else:
+                message = "Teleoperation runner worker failed."
+            if session_error is not None:
+                message = message.removesuffix(".") + "; session cleanup also failed."
+            raise TransportError(message) from worker_error
         if session_error is not None:
             raise TransportError("Teleoperation session cleanup failed.") from session_error
 
@@ -191,6 +217,29 @@ class TeleopRunner:
         if self.recorder is None:
             raise RecordingError("The active session is not in Record mode.")
         self._recording_commands.put(RecordingCommandRequest(command=RecordingCommand(command)))
+
+    def execute_recording_command(
+        self,
+        command: RecordingCommand | str,
+        *,
+        client_id: str,
+        command_seq: int,
+        timeout_s: float = 5.0,
+    ) -> RecordingCommandResult:
+        if self.recorder is None:
+            raise RecordingError("The active session is not in Record mode.")
+        if not self.running:
+            raise RecordingError("The recording runtime is not running.")
+        completion = RecordingCommandCompletion()
+        self._recording_commands.put(
+            RecordingCommandRequest(
+                command=RecordingCommand(command),
+                client_id=client_id,
+                command_seq=command_seq,
+                completion=completion,
+            )
+        )
+        return completion.wait(timeout_s)
 
     def raise_worker_error(self) -> None:
         self.session.raise_worker_error()
@@ -220,6 +269,9 @@ class TeleopRunner:
                 haptic_intensity=self._haptic_intensity,
                 body_contact_force_n=self._body_contact_force_n,
                 grasp_contact_force_n=self._grasp_contact_force_n,
+                external_force_n=self._external_force_n,
+                disturbance_reason=self._disturbance_reason,
+                haptic_level=self.haptic_mapper.disturbance_level,
                 haptic_messages_sent=self._haptic_messages_sent,
                 recording_state=None if recording is None else recording.state.value,
                 recording_frames=0 if recording is None else recording.frames,
@@ -334,6 +386,7 @@ class TeleopRunner:
                 self._exit_reason = "worker_error"
             self._stop_event.set()
         finally:
+            self._fail_pending_recording_commands("Recording runtime stopped before execution.")
             cleanup_error: BaseException | None = None
             try:
                 if self.recorder is not None:
@@ -373,6 +426,7 @@ class TeleopRunner:
             request = self._recording_commands.get()
             command = request.command
             accepted = True
+            unexpected_error: BaseException | None = None
             command_key = (
                 None
                 if request.client_id is None or request.command_seq is None
@@ -403,6 +457,10 @@ class TeleopRunner:
             except RecordingError as error:
                 accepted = False
                 self._recording_error = error.message
+            except BaseException as error:
+                accepted = False
+                unexpected_error = error
+                self._recording_error = str(error) or type(error).__name__
             if not request.duplicate and command_key is not None:
                 self._recording_command_results[command_key] = (
                     accepted,
@@ -412,6 +470,43 @@ class TeleopRunner:
                 force=True,
                 command_request=request,
                 command_accepted=accepted,
+            )
+            if request.completion is not None:
+                recording = self.recorder.metrics()
+                request.completion.resolve(
+                    RecordingCommandResult(
+                        command=command,
+                        accepted=accepted,
+                        state=recording.state.value,
+                        frames=recording.frames,
+                        completed_episodes=recording.completed_episodes,
+                        target_episodes=recording.target_episodes,
+                        success=recording.success,
+                        error=self._recording_error,
+                    )
+                )
+            if unexpected_error is not None:
+                raise unexpected_error
+
+    def _fail_pending_recording_commands(self, message: str) -> None:
+        while not self._recording_commands.empty():
+            request = self._recording_commands.get()
+            if request.completion is None:
+                continue
+            recording = None if self.recorder is None else self.recorder.metrics()
+            request.completion.resolve(
+                RecordingCommandResult(
+                    command=request.command,
+                    accepted=False,
+                    state="FAILED" if recording is None else recording.state.value,
+                    frames=0 if recording is None else recording.frames,
+                    completed_episodes=(
+                        0 if recording is None else recording.completed_episodes
+                    ),
+                    target_episodes=(0 if recording is None else recording.target_episodes),
+                    success=False if recording is None else recording.success,
+                    error=message,
+                )
             )
 
     def _publish_recording_status(
@@ -483,6 +578,8 @@ class TeleopRunner:
         self._haptic_feedback_allowed = False
         self._body_contact_force_n = 0.0
         self._grasp_contact_force_n = 0.0
+        self._external_force_n = 0.0
+        self._disturbance_reason = "unavailable"
         if command is None:
             return
         state = HapticState(
@@ -512,7 +609,8 @@ class TeleopRunner:
                 return
             self.contact_detector.reset()
             contact = RobotContactState(body_collision=False, grasp_hold=False)
-            command = self.haptic_mapper.update(contact, now=now)
+            disturbance = DisturbanceEstimate.unavailable()
+            command = self.haptic_mapper.update(contact, now=now, disturbance=disturbance)
         else:
             forces = self.environment.get_contact_forces()
             contact = self.contact_detector.update(
@@ -520,11 +618,14 @@ class TeleopRunner:
                 gripper_command=float(np.asarray(action).reshape(-1)[6]),
                 now=now,
             )
-            command = self.haptic_mapper.update(contact, now=now)
+            disturbance = self.environment.get_disturbance()
+            command = self.haptic_mapper.update(contact, now=now, disturbance=disturbance)
         self._haptic_feedback_allowed = feedback_allowed
         with self._lock:
             self._body_contact_force_n = contact.body_force_n
             self._grasp_contact_force_n = contact.grasp_force_n
+            self._external_force_n = disturbance.force_n
+            self._disturbance_reason = disturbance.reason
         if command is None:
             return
         state = HapticState(

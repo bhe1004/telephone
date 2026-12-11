@@ -7,8 +7,9 @@ from typing import Any
 import numpy as np
 
 from telephone.control.cartesian_controller import CartesianController
-from telephone.envs.base.camera import MAX_CAMERAS, CameraPose, CameraSpec
+from telephone.control.disturbance import DisturbanceEstimate
 from telephone.envs.base.environment import Observation, StepResult, TelephoneEnvironment
+from telephone.envs.base.mujoco_cameras import MujocoCameraMixin
 from telephone.envs.base.observation import select_observations, validate_observation
 from telephone.envs.base.rendering import RendererManager
 from telephone.envs.base.specs import ActionSpec
@@ -21,13 +22,16 @@ from telephone.envs.task.lift_cube.observations import (
     build_robot_state,
 )
 from telephone.envs.task.lift_cube.scene import LiftCubeScene
-from telephone.errors import ConfigurationError, EnvironmentLifecycleError
+from telephone.errors import ConfigurationError
 from telephone.haptics.contact import MujocoContactMonitor
 from telephone.haptics.state import ContactForces
 from telephone.robots.registry import RobotRegistry
 
 
-class LiftCubeEnvironment(TelephoneEnvironment):
+class LiftCubeEnvironment(MujocoCameraMixin, TelephoneEnvironment):
+    camera_option_by_id = CAMERA_OPTION_BY_ID
+    camera_owner_name = "LiftCube"
+    state_option = STATE_OPTION
     environment_id = "LiftCube-v0"
     action_spec = ActionSpec()
 
@@ -79,16 +83,7 @@ class LiftCubeEnvironment(TelephoneEnvironment):
         self._camera_ids = tuple(
             option.id for option in self.observation_spec if option.id in CAMERA_OPTION_BY_ID
         )
-        import mujoco
-
-        marker_body_id = int(
-            mujoco.mj_name2id(self.scene.model, mujoco.mjtObj.mjOBJ_BODY, "camera_setup_marker")
-        )
-        self._camera_marker_mocap_id = int(self.scene.model.body_mocapid[marker_body_id])
-        self._camera_marker_geom_ids = tuple(
-            int(mujoco.mj_name2id(self.scene.model, mujoco.mjtObj.mjOBJ_GEOM, name))
-            for name in ("camera_setup_marker_sphere", "camera_setup_marker_direction")
-        )
+        self._resolve_camera_marker()
         self._episode_steps = 0
         self._episode_index = -1
         self._cube_initial_position = np.zeros(3, dtype=np.float64)
@@ -228,6 +223,10 @@ class LiftCubeEnvironment(TelephoneEnvironment):
         self._ensure_observable()
         return self._contact_forces
 
+    def get_disturbance(self) -> DisturbanceEstimate:
+        self._ensure_observable()
+        return self.controller.disturbance
+
     def zero_action(self) -> np.ndarray:
         self._ensure_observable()
         action = np.zeros(7, dtype=np.float32)
@@ -265,125 +264,6 @@ class LiftCubeEnvironment(TelephoneEnvironment):
             "state_schema": [field.__dict__.copy() for field in STATE_SCHEMA],
             "cameras": cameras,
             **({"camera": cameras[0]} if cameras else {}),
-        }
-
-    def camera_ids(self) -> tuple[str, ...]:
-        return self._camera_ids
-
-    def configure_cameras(self, camera_ids: tuple[str, ...]) -> None:
-        self._ensure_open()
-        requested = tuple(camera_ids)
-        if len(requested) > MAX_CAMERAS:
-            raise ConfigurationError(f"At most {MAX_CAMERAS} cameras may be selected.")
-        if len(set(requested)) != len(requested):
-            raise ConfigurationError("Camera IDs must be unique.")
-        unknown = sorted(set(requested) - set(CAMERA_OPTION_BY_ID))
-        if unknown:
-            raise ConfigurationError(f"Unsupported LiftCube cameras: {unknown}.")
-        self._camera_ids = requested
-        self.observation_spec = (STATE_OPTION,) + tuple(
-            CAMERA_OPTION_BY_ID[camera_id] for camera_id in requested
-        )
-
-    def get_camera_pose(self, camera_id: str) -> CameraPose:
-        self._ensure_open()
-        camera_index = self._camera_index(camera_id)
-        position = self.scene.model.cam_pos[camera_index].copy()
-        quaternion_wxyz = self.scene.model.cam_quat[camera_index].copy()
-        return CameraPose(
-            position_world_m=position,
-            quaternion_world_xyzw=quaternion_wxyz[[1, 2, 3, 0]],
-        )
-
-    def set_camera_pose(self, camera_id: str, pose: CameraPose) -> None:
-        self._ensure_open()
-        if not isinstance(pose, CameraPose):
-            raise ConfigurationError("camera pose must be a CameraPose value.")
-        position = pose.position_world_m
-        if not (
-            -2.0 <= position[0] <= 2.0
-            and -2.0 <= position[1] <= 2.0
-            and 0.05 <= position[2] <= 2.5
-        ):
-            raise ConfigurationError(
-                "LiftCube camera position must remain within x/y [-2, 2] m and z [0.05, 2.5] m."
-            )
-        camera_index = self._camera_index(camera_id)
-        self.scene.model.cam_pos[camera_index] = position
-        xyzw = pose.quaternion_world_xyzw
-        self.scene.model.cam_quat[camera_index] = xyzw[[3, 0, 1, 2]]
-        self.scene.forward()
-
-    def set_camera_setup_marker(self, pose: CameraPose | None = None) -> None:
-        self._ensure_open()
-        alpha = 0.0 if pose is None else 1.0
-        for geom_id in self._camera_marker_geom_ids:
-            self.scene.model.geom_rgba[geom_id, 3] = alpha
-        if pose is not None:
-            self.scene.data.mocap_pos[self._camera_marker_mocap_id] = pose.position_world_m
-            xyzw = pose.quaternion_world_xyzw
-            self.scene.data.mocap_quat[self._camera_marker_mocap_id] = xyzw[[3, 0, 1, 2]]
-        self.scene.forward()
-
-    def camera_frame(self, camera_id: str) -> np.ndarray:
-        self._camera_index(camera_id)
-        return self.renderer.camera_frame(camera_id)
-
-    def camera_setup_overview_frame(self) -> np.ndarray:
-        self._ensure_open()
-        return self.renderer.camera_frame("camera_setup_overview")
-
-    def latest_camera_frames(self) -> dict[str, np.ndarray]:
-        frames = self.renderer.latest_camera_frames()
-        return {camera_id: frames[camera_id] for camera_id in self._camera_ids if camera_id in frames}
-
-    def _camera_index(self, camera_id: str) -> int:
-        if camera_id not in CAMERA_OPTION_BY_ID:
-            raise ConfigurationError(f"Unsupported LiftCube camera {camera_id!r}.")
-        import mujoco
-
-        camera_index = int(
-            mujoco.mj_name2id(self.scene.model, mujoco.mjtObj.mjOBJ_CAMERA, camera_id)
-        )
-        if camera_index < 0:
-            raise ConfigurationError(f"LiftCube scene is missing camera {camera_id!r}.")
-        return camera_index
-
-    def _camera_metadata(self, camera_id: str) -> dict[str, Any]:
-        camera_index = self._camera_index(camera_id)
-        self.scene.forward()
-        camera_position = self.scene.data.cam_xpos[camera_index].copy()
-        camera_rotation = self.scene.data.cam_xmat[camera_index].reshape(3, 3).copy()
-        vertical_fov_degrees = float(self.scene.model.cam_fovy[camera_index])
-        focal_length_pixels = float(
-            0.5 * self.renderer.height / np.tan(0.5 * np.deg2rad(vertical_fov_degrees))
-        )
-        pose = self.get_camera_pose(camera_id)
-        spec = CameraSpec(
-            id=camera_id,
-            observation_key=CAMERA_OPTION_BY_ID[camera_id].dataset_key,
-            width=self.renderer.width,
-            height=self.renderer.height,
-            vertical_fov_degrees=vertical_fov_degrees,
-        )
-        return {
-            "id": spec.id,
-            "name": spec.id,
-            "observation_key": spec.observation_key,
-            "height": spec.height,
-            "width": spec.width,
-            "layout": "HWC",
-            "color": "RGB",
-            "position_world_m": camera_position.tolist(),
-            "quaternion_world_xyzw": pose.quaternion_world_xyzw.tolist(),
-            "rotation_world_from_camera": camera_rotation.tolist(),
-            "vertical_fov_degrees": spec.vertical_fov_degrees,
-            "intrinsics": {
-                "fx": focal_length_pixels,
-                "fy": focal_length_pixels,
-                "cx": (spec.width - 1) / 2.0,
-                "cy": (spec.height - 1) / 2.0,
-            },
         }
 
     def get_state_fingerprint(self) -> np.ndarray:
@@ -428,7 +308,3 @@ class LiftCubeEnvironment(TelephoneEnvironment):
             "viewer_running": self.renderer.viewer_running,
         }
 
-    def _ensure_observable(self) -> None:
-        self._ensure_open()
-        if not self._has_reset:
-            raise EnvironmentLifecycleError("Call reset() before reading environment state.")

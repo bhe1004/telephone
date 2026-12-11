@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import logging
+import hmac
 import secrets
 import time
 from collections import deque
@@ -21,6 +21,7 @@ from telephone.errors import (
     RequestValidationError,
     SessionStartError,
 )
+from telephone.logging_config import get_logger
 from telephone.protocol.messages import ControlEvent, ControlEventType, SessionStarted
 from telephone.protocol.pairing import (
     PairingCredential,
@@ -29,7 +30,7 @@ from telephone.protocol.pairing import (
     PairingOffer,
 )
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,23 @@ class SessionRuntime(Protocol):
     def clear_emergency_stop(self) -> None: ...
 
     def submit_recording_command(self, command: str) -> None: ...
+
+    def execute_recording_command(
+        self,
+        command: str,
+        *,
+        client_id: str,
+        command_seq: int,
+    ) -> dict[str, Any]: ...
+
+    def configure_cameras(
+        self,
+        camera_ids: tuple[str, ...],
+        *,
+        adjust_on_pc: bool,
+    ) -> dict[str, Any]: ...
+
+    def process_gui_events(self) -> None: ...
 
     def raise_worker_error(self) -> None: ...
 
@@ -151,6 +169,17 @@ class CoordinatorControlPlane:
                 detail={"client_id": credential.client_id},
             )
         return credential
+
+    def authenticate_app(self, credential: str, *, client_id: str) -> PairingCredential:
+        with self._lock:
+            self._ensure_started()
+            self._reconcile_pairing_expiry_locked()
+            authenticated = self.pairing.authenticate(credential)
+            if not isinstance(client_id, str) or not hmac.compare_digest(
+                client_id, authenticated.client_id
+            ):
+                raise AuthenticationError("Missing or invalid app credential.")
+            return authenticated
 
     def get_catalog(self, credential: str) -> dict[str, Any]:
         with self._lock:
@@ -331,6 +360,52 @@ class CoordinatorControlPlane:
                 raise LifecycleError("The active session has no teleoperation runtime.")
             active.runtime.clear_emergency_stop()
 
+    def configure_cameras(
+        self,
+        credential: str,
+        *,
+        session_id: str,
+        camera_ids: tuple[str, ...],
+        adjust_on_pc: bool,
+    ) -> dict[str, Any]:
+        with self._lock:
+            self._ensure_started()
+            self._reconcile_pairing_expiry_locked()
+            self.pairing.authenticate(credential)
+            active = self._active
+            if active is None or active.session_id != session_id:
+                raise AuthenticationError("The requested session is not owned by this app.")
+            if active.runtime is None:
+                raise LifecycleError("The active session has no teleoperation runtime.")
+            selected = tuple(
+                item for item in active.config.observations if item in {"front", "side", "top"}
+            )
+            if tuple(camera_ids) != selected:
+                raise RequestValidationError(
+                    "Camera configuration does not match START_SESSION.",
+                    field_errors=(
+                        {
+                            "field": "payload.camera_ids",
+                            "code": "selection_mismatch",
+                            "message": "Must exactly match the selected camera observations.",
+                            "allowed": list(selected),
+                        },
+                    ),
+                )
+            runtime = active.runtime
+        configure = getattr(runtime, "configure_cameras", None)
+        if configure is None:
+            raise LifecycleError("The active runtime does not support camera configuration.")
+        return configure(tuple(camera_ids), adjust_on_pc=adjust_on_pc)
+
+    def process_gui_events(self) -> None:
+        with self._lock:
+            active = self._active
+            runtime = None if active is None else active.runtime
+        process = None if runtime is None else getattr(runtime, "process_gui_events", None)
+        if process is not None:
+            process()
+
     def recording_command(self, credential: str, *, session_id: str, command: str) -> None:
         with self._lock:
             self._ensure_started()
@@ -344,6 +419,34 @@ class CoordinatorControlPlane:
             if active.runtime is None:
                 raise LifecycleError("The active session has no recording runtime.")
             active.runtime.submit_recording_command(command)
+
+    def execute_recording_command(
+        self,
+        credential: str,
+        *,
+        session_id: str,
+        command: str,
+        client_id: str,
+        command_seq: int,
+    ) -> dict[str, Any]:
+        with self._lock:
+            self._ensure_started()
+            self._reconcile_pairing_expiry_locked()
+            authenticated = self.pairing.authenticate(credential)
+            if not hmac.compare_digest(authenticated.client_id, client_id):
+                raise AuthenticationError("The recording command client does not own this session.")
+            active = self._active
+            if active is None or active.session_id != session_id:
+                raise AuthenticationError("The requested session is not owned by this app.")
+            if active.config.mode.value != "record":
+                raise LifecycleError("The active session is not in Record mode.")
+            if active.runtime is None:
+                raise LifecycleError("The active session has no recording runtime.")
+            runtime = active.runtime
+        execute = getattr(runtime, "execute_recording_command", None)
+        if execute is None:
+            raise LifecycleError("The active runtime does not support reliable recording commands.")
+        return execute(command, client_id=client_id, command_seq=command_seq)
 
     def events(self, credential: str, *, after_sequence: int = -1) -> tuple[ControlEvent, ...]:
         if isinstance(after_sequence, bool) or not isinstance(after_sequence, int):

@@ -1,0 +1,20 @@
+{
+  "type": "native_app_status",
+  "protocol_version": 1,
+  "sequence": 12,
+  "timestamp_ns": 1000000000,
+  "session_id": "session-0123456789abcdef0123456789abcdef",
+  "session_state": "FINALIZING",
+  "mode": "record",
+  "camera_setup": {
+    "state": "COMPLETE",
+    "camera_ids": ["front", "front"],
+    "error": null
+  },
+  "recording": null,
+  "finalization": {
+    "state": "FAILED",
+    "error": null
+  },
+  "error": null
+}

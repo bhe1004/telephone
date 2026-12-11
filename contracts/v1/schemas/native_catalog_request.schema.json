@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://telephone.dev/contracts/v1/native_catalog_request.schema.json",
+  "title": "Telephone native-app runtime catalog request",
+  "type": "object",
+  "required": ["type", "protocol_version", "request_id"],
+  "properties": {
+    "type": {"const": "native_catalog_request"},
+    "protocol_version": {"const": 1},
+    "request_id": {"type": "string", "minLength": 1, "maxLength": 128}
+  },
+  "additionalProperties": false
+}

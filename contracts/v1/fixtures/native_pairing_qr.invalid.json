@@ -1,0 +1,9 @@
+{
+  "type": "native_pairing_qr",
+  "protocol_version": 1,
+  "endpoint": "https://192.168.10.20:8443/v1/control",
+  "pairing_session_id": "pair-0123456789abcdef0123456789abcdef",
+  "expires_at": 1783940000.0,
+  "secret": "pairing-secret-0123456789abcdef0123456789abcdef",
+  "certificate_sha256": "not-a-certificate-fingerprint"
+}

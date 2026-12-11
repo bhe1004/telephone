@@ -10,7 +10,7 @@ import numpy as np
 from telephone.haptics.state import ContactForces, GraspContact
 
 
-def _descendant_body_ids(model: Any, root_body_id: int) -> set[int]:
+def descendant_body_ids(model: Any, root_body_id: int) -> set[int]:
     descendants = {int(root_body_id)}
     changed = True
     while changed:
@@ -24,7 +24,7 @@ def _descendant_body_ids(model: Any, root_body_id: int) -> set[int]:
     return descendants
 
 
-def _collision_geoms_for_bodies(model: Any, body_ids: set[int]) -> set[int]:
+def collision_geoms_for_bodies(model: Any, body_ids: set[int]) -> set[int]:
     return {
         geom_id
         for geom_id in range(int(model.ngeom))
@@ -48,14 +48,14 @@ class MujocoContactMonitor:
     ) -> None:
         self.model = model
         self.data = data
-        robot_bodies = _descendant_body_ids(model, robot_base_body_id)
-        left_bodies = _descendant_body_ids(model, left_finger_body_id)
-        right_bodies = _descendant_body_ids(model, right_finger_body_id)
+        robot_bodies = descendant_body_ids(model, robot_base_body_id)
+        left_bodies = descendant_body_ids(model, left_finger_body_id)
+        right_bodies = descendant_body_ids(model, right_finger_body_id)
         if left_bodies & right_bodies:
             raise ValueError("Left and right finger body trees must not overlap.")
-        self.left_finger_geoms = frozenset(_collision_geoms_for_bodies(model, left_bodies))
-        self.right_finger_geoms = frozenset(_collision_geoms_for_bodies(model, right_bodies))
-        robot_geoms = _collision_geoms_for_bodies(model, robot_bodies)
+        self.left_finger_geoms = frozenset(collision_geoms_for_bodies(model, left_bodies))
+        self.right_finger_geoms = frozenset(collision_geoms_for_bodies(model, right_bodies))
+        robot_geoms = collision_geoms_for_bodies(model, robot_bodies)
         self.body_geoms = frozenset(robot_geoms - self.left_finger_geoms - self.right_finger_geoms)
         self.robot_geoms = frozenset(robot_geoms)
         self.graspable_body_ids = frozenset(int(item) for item in graspable_body_ids)

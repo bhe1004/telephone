@@ -1,0 +1,9 @@
+{
+  "type": "native_catalog_response",
+  "protocol_version": 1,
+  "request_id": "request-catalog-001",
+  "catalog": {
+    "type": "runtime_catalog",
+    "protocol_version": 2
+  }
+}

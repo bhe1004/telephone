@@ -1,6 +1,6 @@
 # Telephone 구현 계획
 
-> 상태: Phase 6.5 configurable camera setup 구현 완료, PC/Galaxy manual review 대기
+> 상태: Phase 7 native app PC runtime 및 conformance handoff 완료, 170-test regression 통과
 >
 > 기준 문서: `IMPLEMENTATION_GUIDE.md`
 >
@@ -31,11 +31,14 @@ LeRobot                 0.4.4
 MuJoCo                  3.10.0
 Pinocchio               4.0.0
 NumPy                   2.2.6
-opencv-python-headless  4.12.0.88
-Pygame                  2.6.1
+opencv-python           4.12.0.88 (현재 OpenCV/Qt camera GUI)
+Pygame                  2.6.1 (비활성 fallback backend)
 ```
 
 LeRobot dataset API는 설치된 0.4.4를 직접 probe하여 구현하며 추측으로 adapter를 만들지 않는다.
+LeRobot의 `opencv-python-headless` 전이 의존성과 현재 GUI `opencv-python`이 같은 `cv2` 파일을
+소유하는 문제는 release packaging blocker다. 현재 개발 runtime은 GUI wheel을 마지막에 설치해
+검증하지만, Phase 9 release hardening 전 clean-install dependency 구성을 확정해야 한다.
 
 ## 3. 구현 원칙
 
@@ -62,9 +65,9 @@ LeRobot dataset API는 설치된 0.4.4를 직접 probe하여 구현하며 추측
 | 3 | Coordinator와 app session 계약 | 완료 | 재검토 수정 승인 후 Phase 4 시작 |
 | 4 | 공통 teleop runtime, native UDP 및 Galaxy WebXR adapter | 완료 | 자동 통합 검증 및 사용자 Galaxy WebXR 동작 확인 |
 | 5 | Contact detection과 haptic feedback | 완료 | 자동 검증 및 사용자 Galaxy 진동 확인 |
-| 6 | LeRobot recording과 replay | 검토 대기 | 자체 감사 결함 수정, 113 tests/contract/lint 통과; Galaxy 수동 review 대기 |
-| 6.5 | 최대 3대 camera 선택, PC pose setup과 live preview | 검토 대기 | 자동 contract/unit/integration 검증 통과; PC GUI/Galaxy 수동 review 대기 |
-| 7 | Dashboard와 zero-setup onboarding | 대기 | - |
+| 6 | LeRobot recording과 replay | 검토 대기 | 30 Hz recording/replay와 finalize 오류 전파 구현, 현재 전체 170 tests/contract/lint 통과; Galaxy 수동 review 대기 |
+| 6.5 | 최대 3대 camera 선택, PC pose setup과 live preview | 검토 대기 | OpenCV selected view + MuJoCo marker viewer 자동/전체 170-test 검증 통과; PC GUI/Galaxy 수동 review 대기 |
+| 7 | Native app control, Dashboard와 zero-setup onboarding | 완료 | 7A~7F 단계별 review, 55 fixtures/4 HMAC vectors와 전체 170-test regression 통과; Android device gate는 앱 개발 시 수행 |
 | 8 | Browser fallback과 remote transport | 대기 | - |
 | 9 | 외부 policy 최소 연결과 release hardening | 대기 | - |
 
@@ -290,6 +293,8 @@ Teleop session을 선택한 observation으로 LeRobot dataset에 즉시 저장�
 - task, episode, success와 runtime metadata
 - episode start/complete/retry/discard
 - interruption/abort와 partial file recovery
+- phone `End session & save` 및 Ctrl+C의 dataset finalize
+- finalize/worker resource cleanup 실패를 coordinator와 CLI까지 전파하고 성공 메시지 금지
 - disk space와 write failure 처리
 - recorded action replay
 - dataset schema/runtime schema consistency test
@@ -327,7 +332,8 @@ episode에 저장한다.
 - camera 설정이 끝나기 전 physics, teleoperation과 recorder 시작 차단
 - setup window의 fixed overview에 collision-free red camera marker와 방향 표시
 - PC keyboard 기반 6-DoF camera pose adjustment
-- LeRobot의 `opencv-python-headless` 요구사항과 충돌하지 않는 Pygame preview window
+- OpenCV HighGUI selected-camera preview와 MuJoCo human viewer의 red pose/direction marker
+- GUI event loop를 CLI main thread에서 실행하고 runner/offscreen context와 thread ownership 분리
 - 한 대씩 확정/이전/취소하는 camera setup lifecycle
 - teleoperation 중 selected camera live mosaic
 - 선택된 image frame을 preview와 recorder가 공유하고 중복 렌더링하지 않는 latest-frame cache
@@ -338,7 +344,7 @@ episode에 저장한다.
 
 - camera 0/1/2/3대 조합이 정확한 observation schema를 만든다.
 - setup 중 MuJoCo physics time이 증가하지 않는다.
-- pose 변경이 한 setup window 안의 marker overview와 active camera image에 반영된다.
+- pose 변경이 OpenCV active camera image와 별도 MuJoCo viewer의 red marker에 반영된다.
 - multi-camera image와 pose metadata가 LeRobot round-trip 후 보존된다.
 - 카메라 설정 완료 후에만 common `TeleopRunner`가 시작된다.
 - 3-camera recording이 30 Hz를 유지하지 못하면 기존 overrun 규칙으로 episode를 실패 처리한다.
@@ -352,24 +358,38 @@ Galaxy WebXR에서 0~3대 선택, PC keyboard adjustment, preview mosaic와 실�
 
 ### 목표
 
-PC 사용자는 `telephone`만 실행하고, 나머지 session 설정은 phone에서 선택하게 한다.
+PC 사용자는 `telephone`만 실행하고, native app 전용 QR로 pairing한 뒤 같은 앱 안에서 Teleop과
+Record 전체 session을 선택·제어한다. Android 앱이 없어도 external native mock client가 실제 network
+contract, UDP data plane, camera, recording과 finalize를 끝까지 검증한다.
 
 ### 구현 항목
 
 - coordinator 시작과 local discovery
+- `telephone://pair` app-only QR, 실행별 TLS certificate pin과 persistent WSS control channel
+- network pairing/authentication, catalog, session, authoritative status와 reconnect
+- persistent client ID, command sequence, execution ack와 same-sequence retry
+- routable UDP host/port descriptor와 native mock client
+- camera setup, episode lifecycle, e-stop clear와 dataset finalize reliable command
+- WebXR/native normalized behavior parity test
+- Android app용 protocol flow, implementation checklist와 conformance fixture bundle
 - pairing QR 및 연결 상태
 - localhost dashboard
 - dataset root/profile
 - Hugging Face credential 저장 경계
-- custom env/robot plugin 관리
-- controller/workspace/torque/contact/haptic 설정
+- built-in environment/robot catalog 관리; custom plugin UI는 Phase 9로 이동
+- controller/workspace/torque/contact/haptic은 PC admin 소유로 고정; advanced tuning UI는 Phase 9로 이동
 - persistent profiles와 schema migration
 - full `telephone doctor [--json]`
-- support bundle과 민감정보 제거
+- app/catalog/dashboard/doctor 민감정보 제거; support-bundle packaging은 Phase 9로 이동
 
 ### 완료 조건
 
 - clean profile에서 bare `telephone` 실행 후 app pairing까지 진행된다.
+- 하나의 app session에서 Teleop과 Record가 모두 선택되고 모든 WebXR 사용자 동작 의미가 보존된다.
+- Native mock은 in-process shortcut 없이 WSS와 UDP로 Teleop/Record 전체를 수행한다.
+- WebXR와 native UDP의 동일 normalized pose trace가 같은 robot action과 safety state를 만든다.
+- Camera/episode/stop command는 reconnect와 retry에서 중복 실행되지 않는다.
+- Dataset finalize 성공 전 app에 저장 성공을 반환하지 않는다.
 - phone에는 path/token 대신 profile ID만 전달된다.
 - dashboard 설정이 재시작 후 유지된다.
 - doctor는 read-only이고 정상 onboarding에 필요하지 않다.
@@ -378,6 +398,8 @@ PC 사용자는 `telephone`만 실행하고, 나머지 session 설정은 phone�
 ### Review checkpoint
 
 첫 사용자 흐름과 문제 해결 흐름을 분리하여 onboarding 단계 수를 검토한다.
+
+세부 단계와 review gate는 `docs/phase-7/PHASE_7_IMPLEMENTATION_PLAN.md`를 따른다.
 
 ## 14. Phase 8: iOS browser fallback과 remote transport 제품화
 
@@ -417,6 +439,9 @@ Telephone이 책임질 최소 policy 연결 계약을 문서화하고 첫 공개
 - framework 비종속 callable 예제
 - policy 입력과 runtime/dataset schema consistency test
 - security review와 protocol compatibility table
+- custom environment/robot plugin 관리 UI
+- controller/workspace/torque/contact/haptic advanced dashboard 설정
+- redacted support-bundle packaging
 - CI matrix, wheel/sdist build와 clean-install test
 - resource leak/long-run/soak test
 - Linux release checklist
@@ -452,22 +477,15 @@ Phase:
 
 review에서 수정 요청이 나오면 현재 phase 상태를 다시 `진행 중`으로 바꾸고, 완료 조건을 충족한 뒤에만 다음 phase로 이동한다.
 
-## 16. 즉시 다음 작업
+## 16. 다음 작업 경계
 
-Phase 4 native UDP와 Galaxy WebXR test adapter 통합 및 Galaxy 기본 동작 확인을 마쳤다. Phase 5 contact/haptic 경로를 WebXR 기준으로 구현한다.
+Phase 7의 PC runtime, native network mock과 Android handoff 문서는 완료했다. 다음 대규모 단계는 자동으로
+시작하지 않고 사용자 방향에 따라 다음 중 하나를 선택한다.
 
-- Session-derived HMAC-SHA256로 control/feedback datagram을 인증한다.
-- Background receiver는 검증된 최신 snapshot 하나만 유지한다.
-- Duplicate/reorder, timeout, reconnect, tracking loss와 e-stop을 안전 상태로 처리한다.
-- Phone pose를 clutch reference 기준 cumulative robot target으로 변환한다.
-- 공통 paced runner가 UDP transport와 MuJoCo environment를 연결한다.
-- 100 Hz mock sender와 실제 localhost socket으로 full-duplex 경로를 검증했다.
-- Pairing부터 MuJoCo 이동, e-stop clear/release와 timeout까지 종단간 검증했다.
-- Continuous app session, worker failure cleanup과 monotonic haptic sequence를 보강했다.
-- ARCore/WebXR phone frame과 rotation composition을 ADR 0006으로 고정했다.
-- Native Android/iOS app 필수 규칙과 conformance checklist를 문서화했다.
-- Galaxy QR/WebXR를 package transport로 구현해 Coordinator, `LiftCube-v0`, 공통 action adapter와 runner에 연결했다.
-- Root legacy `main.py`, `franka_env`, `teleop_algo`와 HTML을 제거하고 `telephone webxr`만 QR test entrypoint로 유지한다.
-- Per-run QR token, 단일 browser 제한, tracking/background/disconnect cleanup과 haptic return path를 추가했다.
+- Android project 구현: `docs/app`과 `contracts/v1` 기준으로 Galaxy 앱을 만들고 conformance/device gate 수행
+- Phase 8: iOS browser fallback과 remote secure transport 제품화
+- 기존 Phase 6/6.5의 PC GUI 및 Galaxy WebXR 수동 review
 
-자동 통합 테스트는 WebXR token 인증, browser message normalization, 양방향 feedback, disconnect safety와 WebXR pose에 따른 실제 `LiftCube-v0` Franka EE 이동을 검증한다. Phase 5에서는 physics substep contact force, debounce/hysteresis, normalized intensity, heartbeat/TTL과 WebXR lifecycle stop을 추가한다. Galaxy 진동 판정표는 `docs/phase-5/GALAXY_HAPTIC_SMOKE_TEST.md`에 기록한다.
+Android 앱 개발 시 첫 완료 조건은 fixture 55개, HMAC vector 4개, 실제 50 Hz 10분 soak 결과를 만들고
+`python scripts/phase7/run_android_conformance.py --result ...`가 PASSED가 되는 것이다. 이후 실제 Galaxy의
+ARCore 좌표, background/screen-lock clutch release, vibration TTL과 camera/record/finalize UI를 검토한다.

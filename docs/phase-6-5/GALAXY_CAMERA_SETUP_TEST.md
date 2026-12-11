@@ -6,10 +6,13 @@
 conda activate telephone
 cd /home/home/telephone
 python -m pip install -e .
+python -m pip install --force-reinstall --no-deps opencv-python==4.12.0.88
 telephone doctor
 ```
 
-`pygame 2.6.x`가 설치되어야 한다. `opencv-python-headless`는 LeRobot 요구사항이므로 제거하지 않는다.
+현재 camera GUI는 Qt5 HighGUI가 포함된 `opencv-python 4.12.0.88`을 사용한다. `cv2.getBuildInformation()`의
+`GUI` 항목이 `QT5`인지 확인한다. LeRobot의 `opencv-python-headless` 요구사항과 GUI wheel의 package-file
+충돌은 아직 release packaging blocker이므로 이 절차는 현재 개발 환경 재현용이다.
 
 ## Teleoperation 실행
 
@@ -53,10 +56,10 @@ Esc            cancel setup
 이벤트 안에서 RGB frame을 다시 렌더링하고 화면을 갱신한다. 창의 `update #N`이 증가하고
 `render delta`가 0보다 크면 표시된 camera image도 새 pose를 반영한 것이다.
 
-Camera setup 중 `Telephone Camera Setup` window 왼쪽은 실제 dataset camera, 오른쪽은 fixed
-overview와 red position/forward marker이다. MuJoCo viewer도 전체 scene 확인용으로 함께 표시한다.
-카메라 조작은 setup window의 title이 `keyboard ready`일 때 수행하며 MuJoCo viewer는 확인용이다.
-모든 camera를 확정한 뒤에는 MuJoCo viewer와 live camera mosaic가 계속 실행된다.
+Camera setup 중 OpenCV `Telephone Camera Setup` window는 현재 선택한 실제 dataset camera와 조작 안내를
+표시한다. 별도 MuJoCo viewer는 전체 scene과 red position/forward marker를 표시한다. 키보드 입력은
+OpenCV setup window에 focus를 둔 상태에서 수행하고 MuJoCo viewer는 marker 확인용으로 사용한다. 모든
+camera를 확정한 뒤에는 MuJoCo viewer와 live camera mosaic가 계속 실행된다.
 
 ## 확인 기준
 
@@ -68,3 +71,6 @@ overview와 red position/forward marker이다. MuJoCo viewer도 전체 scene 확
 - recording dataset에는 선택한 camera key만 존재한다.
 - `meta/telephone_episodes.jsonl`의 `start.cameras`에 확정 pose가 기록된다.
 - recording 중 30 Hz overrun 오류가 발생하지 않는다.
+
+현재 제한: camera setup controller가 실행 중일 때 phone의 `End session & save` 요청은 setup이 Enter/Esc로
+끝난 뒤 CLI loop에서 처리된다. 이 동작은 후속 lifecycle 수정 전까지 수동 테스트에서 구분해 기록한다.

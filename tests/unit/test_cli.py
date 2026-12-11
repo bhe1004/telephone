@@ -36,6 +36,8 @@ def test_cli_keeps_user_facing_commands_minimal() -> None:
     assert webxr.command == "webxr"
     assert webxr.no_tunnel is False
     assert webxr.record is False
+    assert webxr.environment == "LiftCube-v0"
+    assert webxr.haptic_mode == "contact_force"
     assert webxr_record.record is True
     assert replay.command == "dev"
     assert replay.dev_command == "replay"
@@ -50,3 +52,38 @@ def test_doctor_dispatch_returns_report(tmp_path: Path, capsys) -> None:
     output = capsys.readouterr().out
     assert '"checks"' in output
     assert exit_code in {0, 1}
+
+
+def test_webxr_takes_an_environment_name() -> None:
+    parser = build_parser()
+
+    selected = parser.parse_args(["webxr", "--environment", "SurfaceTrace-v0"])
+
+    assert selected.environment == "SurfaceTrace-v0"
+
+
+def test_every_registered_environment_can_be_named_on_the_command_line() -> None:
+    """A task in the catalog is a task the CLI can start, or the flag is a trap."""
+    import telephone
+
+    parser = build_parser()
+    for environment_id in telephone.list_environments():
+        assert parser.parse_args(["webxr", "--environment", environment_id]).environment == (
+            environment_id
+        )
+
+
+def test_every_haptic_feedback_mode_can_be_named_on_the_command_line() -> None:
+    """The study conditions are selected here, so none may be unreachable."""
+    from telephone.haptics.mapper import HapticFeedbackMode
+
+    parser = build_parser()
+    for mode in HapticFeedbackMode:
+        parsed = parser.parse_args(["webxr", "--haptic-mode", mode.value])
+        assert parsed.haptic_mode == mode.value
+
+
+def test_force_plot_is_opt_in() -> None:
+    parser = build_parser()
+    assert parser.parse_args(["webxr"]).force_plot is False
+    assert parser.parse_args(["webxr", "--force-plot"]).force_plot is True

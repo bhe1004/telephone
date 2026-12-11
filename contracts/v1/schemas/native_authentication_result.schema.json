@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://telephone.dev/contracts/v1/native_authentication_result.schema.json",
+  "title": "Telephone native-app reconnect authentication result",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": [
+        "type",
+        "protocol_version",
+        "request_id",
+        "client_id",
+        "credential_expires_at"
+      ],
+      "properties": {
+        "type": {"const": "native_authentication_accepted"},
+        "protocol_version": {"const": 1},
+        "request_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "client_id": {"type": "string", "minLength": 8, "maxLength": 128},
+        "credential_expires_at": {"type": "number", "exclusiveMinimum": 0}
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["type", "protocol_version", "request_id", "error"],
+      "properties": {
+        "type": {"const": "native_authentication_rejected"},
+        "protocol_version": {"const": 1},
+        "request_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "error": {
+          "type": "object",
+          "required": ["code", "message", "recoverable"],
+          "properties": {
+            "code": {"type": "string", "minLength": 1, "maxLength": 64},
+            "message": {"type": "string", "minLength": 1, "maxLength": 512},
+            "recoverable": {"type": "boolean"}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  ]
+}

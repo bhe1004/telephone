@@ -21,7 +21,11 @@ def _wait_until(predicate, *, timeout_s: float = 2.0) -> None:
 
 
 def _request() -> dict:
-    return json.loads((FIXTURE_ROOT / "start_session.teleop.valid.json").read_text(encoding="utf-8"))
+    request = json.loads(
+        (FIXTURE_ROOT / "start_session.teleop.valid.json").read_text(encoding="utf-8")
+    )
+    request["observations"] = ["state"]
+    return request
 
 
 def _runtime_status(coordinator: Coordinator) -> dict:

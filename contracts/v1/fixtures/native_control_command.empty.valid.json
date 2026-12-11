@@ -1,0 +1,10 @@
+{
+  "type": "native_control_command",
+  "protocol_version": 1,
+  "request_id": "request-start-episode-001",
+  "client_id": "galaxy-client-0123456789abcdef",
+  "command_seq": 9,
+  "session_id": "session-0123456789abcdef0123456789abcdef",
+  "command": "START_EPISODE",
+  "payload": {}
+}

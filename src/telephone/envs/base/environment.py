@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 
+from telephone.control.disturbance import DisturbanceEstimate
 from telephone.envs.base.specs import ActionSpec, ObservationOption
 from telephone.errors import EnvironmentLifecycleError
 from telephone.haptics.state import ContactForces
@@ -55,6 +56,11 @@ class TelephoneEnvironment(ABC):
         if self._closed:
             raise EnvironmentLifecycleError("Environment is closed and cannot be reused.")
 
+    def _ensure_observable(self) -> None:
+        self._ensure_open()
+        if not self._has_reset:
+            raise EnvironmentLifecycleError("Call reset() before reading environment state.")
+
     def _mark_closed(self) -> None:
         self._closed = True
 
@@ -91,6 +97,14 @@ class TelephoneEnvironment(ABC):
 
     @abstractmethod
     def get_contact_forces(self) -> ContactForces: ...
+
+    def get_disturbance(self) -> DisturbanceEstimate:
+        """External wrench estimated by the compliance controller, if there is one.
+
+        Environments without a compliance controller keep the default, which
+        reports the estimate as unusable rather than as zero disturbance.
+        """
+        return DisturbanceEstimate.unavailable()
 
     @abstractmethod
     def zero_action(self) -> np.ndarray: ...

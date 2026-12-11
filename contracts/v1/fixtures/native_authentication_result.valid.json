@@ -1,0 +1,7 @@
+{
+  "type": "native_authentication_accepted",
+  "protocol_version": 1,
+  "request_id": "request-authenticate-001",
+  "client_id": "galaxy-client-0123456789abcdef",
+  "credential_expires_at": 1783943300.0
+}

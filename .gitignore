@@ -15,3 +15,12 @@ venv/
 
 # Recorded LeRobot datasets (dataset_root in ~/.config/telephone/config.json)
 /dataset/
+
+# LaTeX build artifacts
+/texput.log
+/paper/*.aux
+/paper/*.fdb_latexmk
+/paper/*.fls
+/paper/*.log
+/paper/*.xdv
+/paper/ksme_template.pdf

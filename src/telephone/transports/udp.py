@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import socket
 import time
 from collections.abc import Callable
@@ -10,12 +9,13 @@ from dataclasses import dataclass, replace
 from threading import Event, RLock, Thread
 
 from telephone.errors import AuthenticationError, ProtocolError, TransportError
+from telephone.logging_config import get_logger
 from telephone.protocol.haptic import HapticState
 from telephone.protocol.snapshot import TeleopEvent, TeleopSnapshot
 from telephone.protocol.udp import decode_control_packet, encode_haptic_packet
 from telephone.utils.thread_safe_latest import ThreadSafeLatest
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = get_logger(__name__)
 Endpoint = tuple[str, int]
 
 

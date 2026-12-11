@@ -1,0 +1,6 @@
+{
+  "type": "native_catalog_request",
+  "protocol_version": 2,
+  "request_id": "request-catalog-001",
+  "credential": "credentials-belong-to-the-authentication-message-only"
+}

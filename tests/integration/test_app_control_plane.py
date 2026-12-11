@@ -49,7 +49,7 @@ def test_mock_app_pair_catalog_start_stop_and_start_again(tmp_path: Path) -> Non
         pairing = client.pair()
         catalog = client.get_catalog()
         assert pairing["type"] == "pairing_accepted"
-        assert catalog["compatible_pairs"] == [{"environment": "LiftCube-v0", "robot": "Franka-v0"}]
+        assert {"environment": "LiftCube-v0", "robot": "Franka-v0"} in catalog["compatible_pairs"]
         redacted_status = json.dumps(coordinator.status())
         assert pairing["credential"] not in redacted_status
         assert str(tmp_path) not in redacted_status
@@ -69,6 +69,8 @@ def test_mock_app_pair_catalog_start_stop_and_start_again(tmp_path: Path) -> Non
         second = client.start_session(_request("start_session.record.valid.json"))
         assert second["mode"] == "record"
         assert second["session_id"] != first["session_id"]
+        camera_status = client.configure_cameras(("front",), adjust_on_pc=False)
+        assert camera_status["state"] == "COMPLETE"
         client.recording_command("START_EPISODE")
         deadline = time.monotonic() + 3.0
         while True:

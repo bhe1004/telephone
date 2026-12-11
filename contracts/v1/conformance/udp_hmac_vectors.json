@@ -1,0 +1,85 @@
+{
+  "vector_version": 1,
+  "credential": "phase4-contract-credential-0123456789abcdef",
+  "credential_usage": "TEST_ONLY_DO_NOT_SHIP",
+  "vectors": [
+    {
+      "id": "control_scientific",
+      "payload": {
+        "type": "udp_control",
+        "protocol_version": 1,
+        "packet_seq": 7,
+        "pose_seq": 5,
+        "source_timestamp_ns": 987654321,
+        "session_id": "session-phase4-contract-0123456789abcdef",
+        "session_active": true,
+        "clutch": true,
+        "emergency_stop": false,
+        "position_m": [1e-7, -0.0, -0.125],
+        "orientation_xyzw": [-0.0, 0.0, 0.0, 1.0],
+        "gripper": 1e-7,
+        "tracking_state": "TRACKING",
+        "event": "POSE"
+      },
+      "expected_auth_tag": "7b4e7753efeb69f73b0b8f8fea87391bf20bb3fcc78654a56d287bc61f1e3136",
+      "expected_preimage_hex": "74656c6570686f6e652d7564702d636f6e74726f6c2d76310000000000000000010000000000000007000000000000000501000000003ade68b10000002873657373696f6e2d7068617365342d636f6e74726163742d303132333435363738396162636465660101003e7ad7f29abcaf480000000000000000bfc00000000000000000000000000000000000000000000000000000000000003ff00000000000003e7ad7f29abcaf4800000008545241434b494e4700000004504f5345"
+    },
+    {
+      "id": "control_decimal",
+      "payload": {
+        "type": "udp_control",
+        "protocol_version": 1,
+        "packet_seq": 7,
+        "pose_seq": 5,
+        "source_timestamp_ns": 987654321,
+        "session_id": "session-phase4-contract-0123456789abcdef",
+        "session_active": true,
+        "clutch": true,
+        "emergency_stop": false,
+        "position_m": [0.0000001, 0.0, -0.125],
+        "orientation_xyzw": [0.0, -0.0, 0.0, 1.0],
+        "gripper": 0.0000001,
+        "tracking_state": "TRACKING",
+        "event": "POSE"
+      },
+      "expected_auth_tag": "7b4e7753efeb69f73b0b8f8fea87391bf20bb3fcc78654a56d287bc61f1e3136",
+      "expected_preimage_hex": "74656c6570686f6e652d7564702d636f6e74726f6c2d76310000000000000000010000000000000007000000000000000501000000003ade68b10000002873657373696f6e2d7068617365342d636f6e74726163742d303132333435363738396162636465660101003e7ad7f29abcaf480000000000000000bfc00000000000000000000000000000000000000000000000000000000000003ff00000000000003e7ad7f29abcaf4800000008545241434b494e4700000004504f5345"
+    },
+    {
+      "id": "control_null_timestamp",
+      "payload": {
+        "type": "udp_control",
+        "protocol_version": 1,
+        "packet_seq": 8,
+        "pose_seq": 5,
+        "source_timestamp_ns": null,
+        "session_id": "session-phase4-contract-0123456789abcdef",
+        "session_active": false,
+        "clutch": false,
+        "emergency_stop": true,
+        "position_m": [0.0, 0.0, 0.0],
+        "orientation_xyzw": [0.0, 0.0, 0.0, 1.0],
+        "gripper": 1.0,
+        "tracking_state": "PAUSED",
+        "event": "EMERGENCY_STOP"
+      },
+      "expected_auth_tag": "da74b796e1daab8be74f7c7985fea6ead0663331b51899c1b84c1dc5ca0859d2",
+      "expected_preimage_hex": "74656c6570686f6e652d7564702d636f6e74726f6c2d763100000000000000000100000000000000080000000000000005000000002873657373696f6e2d7068617365342d636f6e74726163742d303132333435363738396162636465660000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003ff00000000000003ff0000000000000000000065041555345440000000e454d455247454e43595f53544f50"
+    },
+    {
+      "id": "haptic_small_intensity",
+      "payload": {
+        "type": "udp_haptic",
+        "protocol_version": 1,
+        "session_id": "session-phase4-contract-0123456789abcdef",
+        "feedback_seq": 9,
+        "source_timestamp_ns": 987654399,
+        "mode": "BODY_COLLISION",
+        "intensity": 1e-7,
+        "ttl_ms": 100
+      },
+      "expected_auth_tag": "951f1674097c81d6ec1cd502944130a56fb573a4b28762a387a6d69205d68522",
+      "expected_preimage_hex": "74656c6570686f6e652d7564702d6861707469632d76310000000000000000010000002873657373696f6e2d7068617365342d636f6e74726163742d303132333435363738396162636465660000000000000009000000003ade68ff0000000e424f44595f434f4c4c4953494f4e3e7ad7f29abcaf480000000000000064"
+    }
+  ]
+}

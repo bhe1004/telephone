@@ -5,12 +5,15 @@ import json
 import pytest
 
 from telephone.errors import AuthenticationError, ProtocolError
+from telephone.protocol.haptic import HapticState
 from telephone.protocol.snapshot import TeleopEvent, TeleopSnapshot, TrackingState
 from telephone.protocol.udp import (
     attach_auth_tag,
     build_control_payload,
     decode_control_packet,
+    decode_haptic_packet,
     encode_authenticated,
+    encode_haptic_packet,
     verify_auth_tag,
 )
 from telephone.utils import ThreadSafeLatest
@@ -127,3 +130,39 @@ def test_hmac_signature_is_canonical_and_latest_container_never_queues() -> None
     snapshot = latest.snapshot()
     assert snapshot.value == 9_999
     assert snapshot.version == 10_000
+
+
+def test_authenticated_haptic_packet_decodes_and_rejects_tampering() -> None:
+    state = HapticState(
+        session_id=SESSION_ID,
+        feedback_seq=4,
+        source_timestamp_ns=123456,
+        mode="GRASP_HOLD",
+        intensity=0.4,
+        ttl_ms=250,
+    )
+    encoded = encode_haptic_packet(state, CREDENTIAL)
+
+    assert decode_haptic_packet(
+        encoded,
+        credential=CREDENTIAL,
+        expected_session_id=SESSION_ID,
+    ) == state
+
+    tampered = json.loads(encoded)
+    tampered["intensity"] = 0.8
+    with pytest.raises(AuthenticationError, match="authentication"):
+        decode_haptic_packet(
+            json.dumps(tampered).encode(),
+            credential=CREDENTIAL,
+            expected_session_id=SESSION_ID,
+        )
+
+    malformed = json.loads(encoded)
+    malformed["intensity"] = float("nan")
+    with pytest.raises(ProtocolError, match="finite"):
+        decode_haptic_packet(
+            json.dumps(malformed).encode(),
+            credential=CREDENTIAL,
+            expected_session_id=SESSION_ID,
+        )

@@ -28,5 +28,9 @@ def test_webxr_haptic_resource_has_ttl_and_lifecycle_stops(tmp_path: Path, monke
     assert 'id="camera-count"' in html
     assert 'id="camera-apply"' in html
     assert 'id="connection"' in html
+    assert "touch-action: pan-y" in html
+    assert "touch-action: none; user-select: none" in html
+    assert "overflow-y: auto" in html
+    assert 'class="control-dock"' in html
     assert 'document.addEventListener("visibilitychange"' in html
     assert 'window.addEventListener("pagehide"' in html

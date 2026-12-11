@@ -1,0 +1,10 @@
+{
+  "type": "native_authentication_rejected",
+  "protocol_version": 1,
+  "request_id": "request-authenticate-002",
+  "error": {
+    "code": "CREDENTIAL_EXPIRED",
+    "message": "The app credential has expired; scan a new Telephone pairing QR.",
+    "recoverable": true
+  }
+}

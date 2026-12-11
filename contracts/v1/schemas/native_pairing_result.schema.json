@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://telephone.dev/contracts/v1/native_pairing_result.schema.json",
+  "title": "Telephone native-app pairing accepted response",
+  "type": "object",
+  "required": [
+    "type",
+    "protocol_version",
+    "request_id",
+    "pairing_session_id",
+    "client_id",
+    "credential",
+    "expires_at"
+  ],
+  "properties": {
+    "type": {"const": "native_pairing_accepted"},
+    "protocol_version": {"const": 1},
+    "request_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "pairing_session_id": {"type": "string", "minLength": 16, "maxLength": 128},
+    "client_id": {"type": "string", "minLength": 8, "maxLength": 128},
+    "credential": {"type": "string", "minLength": 32, "maxLength": 256},
+    "expires_at": {"type": "number", "exclusiveMinimum": 0}
+  },
+  "additionalProperties": false
+}

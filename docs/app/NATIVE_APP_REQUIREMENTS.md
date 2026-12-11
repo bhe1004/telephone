@@ -4,7 +4,7 @@
 >
 > 기준 protocol: Telephone Protocol v1
 >
-> 기준일: 2026-07-14
+> 기준일: 2026-07-16
 
 ## 1. 문서의 지위
 
@@ -15,7 +15,9 @@
 1. `contracts/v1/schemas`와 valid/invalid fixture
 2. ADR 0005의 UDP authentication preimage
 3. ADR 0006의 phone pose frame
-4. 이 문서
+4. ADR 0009의 app-only QR와 pinned WSS control channel
+5. `NATIVE_PROTOCOL_FLOW.md`
+6. 이 문서
 
 Runtime 구현과 이 문서가 다르면 앱에서 임의로 우회하지 말고 protocol version과 fixture를 함께 수정해야 한다.
 
@@ -23,16 +25,19 @@ Runtime 구현과 이 문서가 다르면 앱에서 임의로 우회하지 말�
 
 | 항목 | 상태 | Native app 영향 |
 |---|---|---|
-| Pairing/session domain logic | 구현 및 자동 테스트 완료 | 현재 Python control plane에서 검증 가능 |
-| Native UDP data plane | 구현 및 localhost 종단간 테스트 완료 | 앱 UDP client를 fixture 기준으로 구현 가능 |
-| Galaxy QR/WebXR test adapter | 공통 Coordinator/runner/LiftCube 통합 완료 | Native UDP 대체 protocol이 아니라 실제 기기 UX 검증 기준으로 사용 |
-| Runtime catalog/session validation | 구현 완료 | 앱은 catalog 결과만 표시해야 함 |
-| Network pairing/control API | Phase 7 예정 | 실제 앱 onboarding 전 endpoint/schema 고정 필요 |
-| LAN discovery/QR onboarding | Phase 7 예정 | 앱에 임시 endpoint를 하드코딩하면 안 됨 |
-| Contact 기반 haptic mode 생성 | Phase 5 자동 경로 구현 | 실제 Galaxy 진동과 기기별 amplitude 검증 필요 |
-| LeRobot active-time recording | Phase 6 runtime 구현 | 앱은 episode command와 상태 UI를 구현해야 함 |
+| App-only QR와 pinned WSS | Phase 7 구현/자동 테스트 완료 | QR endpoint/pin만 사용하고 browser URL로 해석하지 않음 |
+| Pair/auth/catalog/session/status | 실제 local WSS 종단간 검증 완료 | public native schema만으로 onboarding/reconnect 구현 가능 |
+| Native UDP Teleop/haptic | 실제 network-only LiftCube 검증 완료 | 앱 UDP client를 fixture/HMAC vector 기준으로 구현 가능 |
+| Camera/Record/finalize command | 실제 dataset save/retry/discard/reopen 검증 완료 | authoritative status/ack 기준 UI 구현 가능 |
+| Zero-setup/profile/dashboard 경계 | clean profile onboarding 검증 완료 | 앱에는 profile ID만 표시하고 PC path/token은 다루지 않음 |
+| Conformance bundle/runner | Phase 7F 구현 완료 | 앱 fixture/HMAC/soak 결과를 PC gate로 검사 가능 |
+| Galaxy native app/device 검증 | 아직 앱 project 없음 | ARCore/lifecycle/vibration/10분 soak는 앱 구현 후 필수 |
+| Galaxy QR/WebXR test adapter | 공통 Coordinator/runner/LiftCube 통합 완료 | Native protocol 대체가 아니라 현재 실제 기기 UX 검증용 |
 
-즉, Phase 4의 native motion data plane은 연결 가능한 상태지만 pairing/catalog/session을 network로 전달하는 제품용 control endpoint는 아직 노출하지 않는다. Native app은 `inprocess://telephone`을 해석하거나 localhost dashboard를 호출해서는 안 된다. 실제 앱 통합은 Phase 7 control endpoint가 계약에 추가된 뒤 수행한다.
+즉, PC runtime은 Android 앱이 나중에 public protocol만 구현하면 Teleop과 Record 전체를 연결할 수
+있는 상태다. Native app은 `inprocess://telephone`을 해석하거나 localhost dashboard를 호출해서는
+안 되며 `native_pairing_qr`가 광고한 pinned WSS endpoint만 사용한다. 아직 검증되지 않은 부분은
+실제 Galaxy native app의 ARCore, Android lifecycle, vibration과 10분 sender soak다.
 
 `telephone webxr`가 내부 test client로 session을 시작하는 동작은 native app이 복제할 public onboarding contract가 아니다. Native app은 WebXR JSON이나 QR access token을 UDP credential 대신 사용하면 안 되며, `contracts/v1`의 native UDP/HMAC 규약을 따라야 한다.
 
@@ -128,9 +133,14 @@ Start Episode -> Hold/Gripper control -> Finish Episode -> Save 또는 Retry
 - `FAILED` 또는 writer 오류를 숨기지 말고 현재 episode가 보존되지 않았음을 명확히 표시해야 한다.
 - 정식 control channel은 persistent command client ID, increasing sequence, execution ack와
   same-sequence retry를 제공해야 하며 ack 전에는 같은 버튼을 다시 실행하면 안 된다.
+- Session 종료는 이미 Save된 episode의 dataset finalize이며 현재 미저장 episode를 자동 Save하지 않는다.
+- App은 종료 요청을 보낸 즉시 저장 완료로 표시하지 말고 runtime의 finalize 성공 응답을 기다려야 한다.
+- Finalize 실패 시 dataset 저장 성공을 표시하면 안 되며 PC runtime 오류와 복구 안내를 노출해야 한다.
 
-Native app용 network control endpoint와 command acknowledgement wire schema는 Phase 7에서 고정한다.
-그 전에는 WebXR test message를 native protocol로 복제하면 안 된다.
+Native app용 command acknowledgement wire schema는 `native_control_command.schema.json`과
+`native_command_ack.schema.json`이다. 구현 기준과 UI state gate는
+`docs/app/ANDROID_CAMERA_AND_RECORDING.md`에 정리되어 있다. WebXR test message를 native protocol로
+복제하면 안 된다.
 
 ## 8. UDP control datagram
 
@@ -201,7 +211,7 @@ App은 platform 상태를 숨기거나 `TRACKING`으로 낙관적으로 바꾸�
 | 사용자가 놓음 | 현재 상태 | `CLUTCH_RELEASED` | `false` |
 | Tracking 상실 | `PAUSED` 또는 platform error | `TRACKING_LOST` | `false` |
 | App background | `PAUSED` | `APP_BACKGROUND` | `false` |
-| 비상정지 | 현재 상태 | `EMERGENCY_STOP` | `false` 권장 |
+| 비상정지 | 현재 상태 | `EMERGENCY_STOP` | `false` 필수 |
 | 정상 종료 | `STOPPED` | `SESSION_STOPPED` | `false` |
 
 Android ARCore가 `PAUSED`/`STOPPED`가 되거나 iOS ARKit tracking quality가 usable하지 않으면 즉시 tracking loss로 처리한다. 마지막 valid pose를 새 pose처럼 반복 적용하면 안 된다.
@@ -303,3 +313,15 @@ App은 control datagram을 보낸 동일 UDP socket에서 `udp_haptic`을 수신
 - App/runtime protocol compatibility matrix 기록
 
 이 gate를 통과하지 않은 build는 runtime과 연결되더라도 상용 지원 대상으로 표시하면 안 된다.
+
+실행 가능한 fixture/HMAC/soak 결과 형식과 failure/device matrix는
+`docs/app/ANDROID_CONFORMANCE.md`를 따른다.
+
+```bash
+python scripts/phase7/run_android_conformance.py
+python scripts/phase7/run_android_conformance.py \
+  --result PATH/TO/android-conformance-result.json
+```
+
+첫 명령은 PC에 고정된 bundle을 검사하고, 두 번째 명령의 `Android result=PASSED`가 앱 자동 gate다.
+실제 Galaxy device checklist는 별도로 완료해야 한다.

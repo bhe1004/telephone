@@ -1,0 +1,9 @@
+{
+  "type": "native_authentication_rejected",
+  "protocol_version": 1,
+  "request_id": "request-authenticate-001",
+  "error": {
+    "code": "INVALID_CREDENTIAL",
+    "recoverable": false
+  }
+}

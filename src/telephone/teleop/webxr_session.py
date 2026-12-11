@@ -10,9 +10,11 @@ from typing import Any
 from telephone.datasets.recorder import ActiveTimeRecorder
 from telephone.envs.base.environment import TelephoneEnvironment
 from telephone.errors import TransportError
+from telephone.haptics.mapper import HapticMapper, HapticMapperConfig
 from telephone.protocol.camera import CameraConfigurationRequest
 from telephone.teleop.action_adapter import PhoneActionAdapter, PhoneActionConfig
 from telephone.teleop.camera_setup import CameraPreview, CameraSetupController
+from telephone.teleop.force_plot import ForcePlot, ForcePlotConfig
 from telephone.teleop.runner import TeleopRunner, TeleopRunnerConfig
 from telephone.transports.webxr import WebXRSessionConfig, WebXRTeleopSession
 
@@ -22,6 +24,7 @@ class WebXRTeleopRuntimeConfig:
     session: WebXRSessionConfig = WebXRSessionConfig()
     runner: TeleopRunnerConfig = TeleopRunnerConfig()
     action: PhoneActionConfig = PhoneActionConfig()
+    haptic: HapticMapperConfig = HapticMapperConfig()
 
 
 @dataclass
@@ -44,6 +47,7 @@ class WebXRTeleopRuntime:
         recorder_factory: Callable[[], ActiveTimeRecorder | None] | None = None,
         require_camera_configuration: bool = False,
         camera_preview_enabled: bool = False,
+        force_plot_enabled: bool = False,
         gui_on_main_thread: bool = False,
         camera_setup_factory: Callable[[TelephoneEnvironment], CameraSetupController] = (
             CameraSetupController
@@ -62,6 +66,11 @@ class WebXRTeleopRuntime:
         self._recorder_factory = recorder_factory
         self._require_camera_configuration = bool(require_camera_configuration)
         self._camera_preview_enabled = bool(camera_preview_enabled)
+        self._force_plot = (
+            ForcePlot(ForcePlotConfig(level_edges_n=self.config.haptic.quantizer.level_edges_n))
+            if force_plot_enabled
+            else None
+        )
         self._gui_on_main_thread = bool(gui_on_main_thread)
         self._camera_setup_factory = camera_setup_factory
         self._camera_preview_factory = camera_preview_factory
@@ -88,6 +97,7 @@ class WebXRTeleopRuntime:
             adapter=PhoneActionAdapter(self.config.action),
             config=self.config.runner,
             haptics_enabled=self.haptics_enabled,
+            haptic_mapper=HapticMapper(self.config.haptic),
             recorder=recorder,
         )
 
@@ -223,9 +233,33 @@ class WebXRTeleopRuntime:
             return
         if preview is not None:
             preview.pump()
+        self._pump_force_plot()
+
+    def _pump_force_plot(self) -> None:
+        plot = self._force_plot
+        if plot is None:
+            return
+        runner = self.runner
+        if runner is not None:
+            metrics = runner.metrics()
+            plot.record(
+                metrics.external_force_n,
+                status=(
+                    f"{self.config.haptic.feedback_mode.value}"
+                    f"  L{metrics.haptic_level}"
+                    f"  {metrics.disturbance_reason}"
+                    f"  -> {metrics.haptic_mode} {metrics.haptic_intensity:.2f}"
+                    f"  sent {metrics.haptic_messages_sent}"
+                ),
+            )
+        if not plot.pump():
+            self._force_plot = None
 
     def stop(self) -> None:
         self._stop_event.set()
+        if self._force_plot is not None:
+            self._force_plot.close()
+            self._force_plot = None
         with self._lock:
             preview, self._preview = self._preview, None
             setup_job = self._main_thread_setup

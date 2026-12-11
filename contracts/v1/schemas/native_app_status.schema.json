@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://telephone.dev/contracts/v1/native_app_status.schema.json",
+  "title": "Telephone native-app authoritative status snapshot",
+  "type": "object",
+  "required": [
+    "type",
+    "protocol_version",
+    "sequence",
+    "timestamp_ns",
+    "session_id",
+    "session_state",
+    "mode",
+    "teleop",
+    "camera_setup",
+    "recording",
+    "finalization",
+    "error"
+  ],
+  "properties": {
+    "type": {"const": "native_app_status"},
+    "protocol_version": {"const": 1},
+    "sequence": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
+    "timestamp_ns": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
+    "session_id": {
+      "oneOf": [
+        {"type": "string", "minLength": 16, "maxLength": 128},
+        {"type": "null"}
+      ]
+    },
+    "session_state": {
+      "enum": ["IDLE", "STARTING", "PREPARING", "RUNNING", "FINALIZING", "STOPPED", "ERROR"]
+    },
+    "mode": {"oneOf": [{"enum": ["teleop", "record"]}, {"type": "null"}]},
+    "teleop": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "required": [
+            "safety_state",
+            "safety_reason",
+            "packet_age_ms",
+            "control_steps",
+            "pose_applied_steps",
+            "last_ee_position_m",
+            "haptic_mode",
+            "haptic_intensity"
+          ],
+          "properties": {
+            "safety_state": {
+              "enum": [
+                "DISCONNECTED", "CONNECTED", "READY", "CONTROLLING",
+                "PAUSED", "TIMEOUT", "E_STOPPED"
+              ]
+            },
+            "safety_reason": {"type": "string", "minLength": 1, "maxLength": 128},
+            "packet_age_ms": {
+              "oneOf": [
+                {"type": "number", "minimum": 0},
+                {"type": "null"}
+              ]
+            },
+            "control_steps": {"type": "integer", "minimum": 0},
+            "pose_applied_steps": {"type": "integer", "minimum": 0},
+            "last_ee_position_m": {
+              "oneOf": [
+                {
+                  "type": "array",
+                  "items": {"type": "number"},
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                {"type": "null"}
+              ]
+            },
+            "haptic_mode": {"enum": ["NONE", "BODY_COLLISION", "GRASP_HOLD"]},
+            "haptic_intensity": {"type": "number", "minimum": 0, "maximum": 1}
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "camera_setup": {
+      "type": "object",
+      "required": ["state", "camera_ids", "error"],
+      "properties": {
+        "state": {"enum": ["NOT_REQUIRED", "REQUIRED", "CONFIGURING", "COMPLETE", "CANCELED", "ERROR"]},
+        "camera_ids": {
+          "type": "array",
+          "items": {"enum": ["front", "side", "top"]},
+          "maxItems": 3,
+          "uniqueItems": true
+        },
+        "error": {"oneOf": [{"type": "string", "minLength": 1, "maxLength": 512}, {"type": "null"}]}
+      },
+      "additionalProperties": false
+    },
+    "recording": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "required": ["state", "frames", "completed_episodes", "target_episodes", "success", "error"],
+          "properties": {
+            "state": {"enum": ["READY", "ARMED", "CAPTURING", "PAUSED", "REVIEW", "COMPLETE", "FAILED"]},
+            "frames": {"type": "integer", "minimum": 0},
+            "completed_episodes": {"type": "integer", "minimum": 0},
+            "target_episodes": {"type": "integer", "minimum": 1},
+            "success": {"oneOf": [{"type": "boolean"}, {"type": "null"}]},
+            "error": {"oneOf": [{"type": "string", "minLength": 1, "maxLength": 512}, {"type": "null"}]}
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "finalization": {
+      "type": "object",
+      "required": ["state", "error"],
+      "properties": {
+        "state": {"enum": ["NOT_REQUESTED", "IN_PROGRESS", "SUCCEEDED", "FAILED"]},
+        "error": {"oneOf": [{"type": "string", "minLength": 1, "maxLength": 512}, {"type": "null"}]}
+      },
+      "additionalProperties": false
+    },
+    "error": {"oneOf": [{"type": "string", "minLength": 1, "maxLength": 512}, {"type": "null"}]}
+  },
+  "additionalProperties": false
+}

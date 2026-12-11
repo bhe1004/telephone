@@ -8,20 +8,26 @@ import platform
 import shutil
 import site
 import sys
+import sysconfig
 from importlib.metadata import PackageNotFoundError, distribution, version
 from pathlib import Path
 
 from telephone.config import RuntimeConfig
 from telephone.diagnostics.report import CheckResult, CheckStatus, DoctorReport
+from telephone.errors import TelephoneError
+from telephone.transports.network import select_advertised_host
 
 EXPECTED_PACKAGES = (
     ("telephone", "telephone"),
     ("aiohttp", "aiohttp"),
+    ("cryptography", "cryptography"),
     ("numpy", "numpy"),
     ("mujoco", "mujoco"),
     ("pin", "pinocchio"),
     ("qrcode", "qrcode"),
     ("lerobot", "lerobot"),
+    ("pandas", "pandas"),
+    ("pyarrow", "pyarrow"),
     ("opencv-python", "cv2"),
     ("pygame", "pygame"),
     ("torch", "torch"),
@@ -139,6 +145,86 @@ def _pinocchio_shadow_check() -> CheckResult:
     )
 
 
+def _binary_stack_origin_check() -> CheckResult:
+    modules = ("numpy", "pandas", "pyarrow")
+    environment_site = Path(sysconfig.get_paths()["purelib"]).resolve()
+    user_root = Path(site.getusersitepackages()).expanduser().resolve()
+    origins: dict[str, Path] = {}
+    for module in modules:
+        spec = importlib.util.find_spec(module)
+        if spec is None or spec.origin is None:
+            return CheckResult(
+                name="binary-stack-origin",
+                status=CheckStatus.FAIL,
+                summary=f"{module} is unavailable",
+                remediation="Reinstall Telephone and LeRobot dependencies in one Python environment.",
+            )
+        origins[module] = Path(spec.origin).resolve()
+    installed_in_environment = {
+        module for module in modules if (environment_site / module).exists()
+    }
+    in_user_site = {module for module, origin in origins.items() if origin.is_relative_to(user_root)}
+    summary = ", ".join(
+        f"{module}=active-env:{'yes' if module in installed_in_environment else 'no'}"
+        f" (doctor resolves {_display_path(origin)})"
+        for module, origin in origins.items()
+    )
+    if installed_in_environment != set(modules):
+        missing = sorted(set(modules) - installed_in_environment)
+        return CheckResult(
+            name="binary-stack-origin",
+            status=CheckStatus.FAIL,
+            summary=f"active environment is missing {missing}; " + summary,
+            remediation=(
+                "Install pandas, NumPy and PyArrow together inside the active Telephone environment; "
+                "do not rely on ~/.local packages."
+            ),
+        )
+    if in_user_site:
+        return CheckResult(
+            name="binary-stack-origin",
+            status=CheckStatus.PASS,
+            summary="active environment has a complete stack; runtime bootstrap ignores user-site priority; "
+            + summary,
+        )
+    return CheckResult(
+        name="binary-stack-origin",
+        status=CheckStatus.PASS,
+        summary=summary,
+    )
+
+
+def _native_lan_address_check(config: RuntimeConfig) -> CheckResult:
+    try:
+        address = select_advertised_host(config.native_control_advertised_host)
+    except TelephoneError as error:
+        return CheckResult(
+            name="native-lan-address",
+            status=CheckStatus.FAIL,
+            summary=error.message,
+            remediation=error.hint,
+        )
+    return CheckResult(
+        name="native-lan-address",
+        status=CheckStatus.PASS,
+        summary=address,
+    )
+
+
+def _huggingface_credential_check() -> CheckResult:
+    configured = bool(os.environ.get("HF_TOKEN"))
+    return CheckResult(
+        name="huggingface-credential",
+        status=CheckStatus.PASS if configured else CheckStatus.WARN,
+        summary="configured via HF_TOKEN" if configured else "not configured (optional)",
+        remediation=(
+            None
+            if configured
+            else "Set HF_TOKEN on the PC only if a future upload workflow requires it."
+        ),
+    )
+
+
 def _path_check(name: str, path: Path) -> CheckResult:
     if path.exists() and not path.is_dir():
         return CheckResult(
@@ -196,7 +282,10 @@ def run_doctor(config: RuntimeConfig) -> DoctorReport:
     checks.extend(
         _package_check(distribution_name, module_name) for distribution_name, module_name in EXPECTED_PACKAGES
     )
+    checks.append(_binary_stack_origin_check())
     checks.append(_pinocchio_shadow_check())
+    checks.append(_native_lan_address_check(config))
+    checks.append(_huggingface_credential_check())
     checks.append(_cloudflared_check())
     checks.append(_dashboard_check(config))
     checks.append(_camera_preview_check())

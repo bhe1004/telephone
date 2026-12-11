@@ -14,6 +14,11 @@
     dt { color: #9fb0bc; }
     dd { margin: 0; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
     .note { margin-top: 28px; color: #9fb0bc; line-height: 1.5; }
+    form { margin-top: 32px; padding-top: 24px; border-top: 1px solid #2d3942; }
+    label { display: block; margin-top: 14px; color: #9fb0bc; }
+    input { box-sizing: border-box; width: 100%; margin-top: 6px; padding: 10px; border: 1px solid #3b4b56; border-radius: 8px; background: #101418; color: #edf3f7; }
+    button { margin-top: 18px; padding: 10px 16px; border: 0; border-radius: 8px; background: #28764d; color: white; cursor: pointer; }
+    #settings-result { min-height: 1.5em; }
   </style>
 </head>
 <body>
@@ -30,8 +35,47 @@
       <dt>Dashboard</dt><dd>localhost only</dd>
     </dl>
     <p class="note">Pairing secrets and app credentials are intentionally never shown on this localhost status page.</p>
+    <form id="settings-form" hidden>
+      <h2>PC settings</h2>
+      <label>Phone-accessible PC host (blank = automatic)
+        <input id="advertised-host" autocomplete="off" placeholder="192.168.1.10">
+      </label>
+      <label>Default dataset root
+        <input id="dataset-root" autocomplete="off">
+      </label>
+      <p class="note" id="hf-status">Hugging Face credential: checking</p>
+      <button type="submit">Save for next restart</button>
+      <p class="note" id="settings-result"></p>
+    </form>
   </main>
   <script>
+    const csrfToken = '__TELEPHONE_CSRF_TOKEN__';
+    async function loadSettings() {
+      const response = await fetch('/api/settings', {cache: 'no-store'});
+      if (!response.ok) return;
+      const settings = await response.json();
+      document.getElementById('settings-form').hidden = false;
+      document.getElementById('advertised-host').value = settings.native_control_advertised_host ?? '';
+      document.getElementById('dataset-root').value = settings.dataset_profiles.default.dataset_root;
+      document.getElementById('hf-status').textContent = settings.huggingface.credential_configured
+        ? 'Hugging Face credential: configured on this PC'
+        : 'Hugging Face credential: not configured (optional)';
+    }
+    document.getElementById('settings-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const result = document.getElementById('settings-result');
+      result.textContent = 'Saving…';
+      const response = await fetch('/api/settings', {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json', 'X-Telephone-CSRF': csrfToken},
+        body: JSON.stringify({
+          native_control_advertised_host: document.getElementById('advertised-host').value.trim() || null,
+          default_dataset_root: document.getElementById('dataset-root').value.trim(),
+        }),
+      });
+      const payload = await response.json();
+      result.textContent = response.ok ? 'Saved. Restart Telephone to apply.' : `Error: ${payload.error}`;
+    });
     async function refresh() {
       try {
         const response = await fetch('/api/status', {cache: 'no-store'});
@@ -55,6 +99,7 @@
       }
     }
     refresh();
+    loadSettings();
     setInterval(refresh, 1000);
   </script>
 </body>

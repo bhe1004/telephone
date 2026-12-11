@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://telephone.dev/contracts/v1/native_command_ack.schema.json",
+  "title": "Telephone native-app reliable command acknowledgement",
+  "type": "object",
+  "required": [
+    "type",
+    "protocol_version",
+    "request_id",
+    "client_id",
+    "command_seq",
+    "session_id",
+    "command",
+    "status",
+    "duplicate",
+    "detail",
+    "error"
+  ],
+  "properties": {
+    "type": {"const": "native_command_ack"},
+    "protocol_version": {"const": 1},
+    "request_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "client_id": {"type": "string", "minLength": 8, "maxLength": 128},
+    "command_seq": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
+    "session_id": {"type": "string", "minLength": 16, "maxLength": 128},
+    "command": {
+      "enum": [
+        "CONFIGURE_CAMERAS",
+        "CLEAR_EMERGENCY_STOP",
+        "START_EPISODE",
+        "FINISH_EPISODE",
+        "SAVE_EPISODE",
+        "RETRY_EPISODE",
+        "DISCARD_EPISODE",
+        "STOP_SESSION"
+      ]
+    },
+    "status": {"enum": ["ACCEPTED", "EXECUTED", "REJECTED", "FAILED"]},
+    "duplicate": {"type": "boolean"},
+    "detail": {"type": "object"},
+    "error": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "required": ["code", "message", "recoverable"],
+          "properties": {
+            "code": {"type": "string", "minLength": 1, "maxLength": 64},
+            "message": {"type": "string", "minLength": 1, "maxLength": 512},
+            "recoverable": {"type": "boolean"}
+          },
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"status": {"enum": ["REJECTED", "FAILED"]}}, "required": ["status"]},
+      "then": {"properties": {"error": {"type": "object"}}},
+      "else": {"properties": {"error": {"type": "null"}}}
+    }
+  ],
+  "additionalProperties": false
+}

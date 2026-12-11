@@ -1,0 +1,9 @@
+{
+  "type": "native_pairing_accepted",
+  "protocol_version": 1,
+  "request_id": "request-pair-001",
+  "pairing_session_id": "pair-0123456789abcdef0123456789abcdef",
+  "client_id": "galaxy-client-0123456789abcdef",
+  "credential": "credential-0123456789abcdef0123456789abcdef0123456789abcdef",
+  "expires_at": 1783943300.0
+}

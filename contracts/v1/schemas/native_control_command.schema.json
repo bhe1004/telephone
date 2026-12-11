@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://telephone.dev/contracts/v1/native_control_command.schema.json",
+  "title": "Telephone native-app reliable control command",
+  "type": "object",
+  "required": [
+    "type",
+    "protocol_version",
+    "request_id",
+    "client_id",
+    "command_seq",
+    "session_id",
+    "command",
+    "payload"
+  ],
+  "properties": {
+    "type": {"const": "native_control_command"},
+    "protocol_version": {"const": 1},
+    "request_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "client_id": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "command_seq": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
+    "session_id": {"type": "string", "minLength": 16, "maxLength": 128},
+    "command": {
+      "enum": [
+        "CONFIGURE_CAMERAS",
+        "CLEAR_EMERGENCY_STOP",
+        "START_EPISODE",
+        "FINISH_EPISODE",
+        "SAVE_EPISODE",
+        "RETRY_EPISODE",
+        "DISCARD_EPISODE",
+        "STOP_SESSION"
+      ]
+    },
+    "payload": {"type": "object"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"command": {"const": "CONFIGURE_CAMERAS"}}, "required": ["command"]},
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["camera_ids", "adjust_on_pc"],
+            "properties": {
+              "camera_ids": {
+                "type": "array",
+                "items": {"enum": ["front", "side", "top"]},
+                "maxItems": 3,
+                "uniqueItems": true
+              },
+              "adjust_on_pc": {"type": "boolean"}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "payload": {"type": "object", "maxProperties": 0}
+        }
+      }
+    }
+  ],
+  "additionalProperties": false
+}

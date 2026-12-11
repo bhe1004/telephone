@@ -10,11 +10,18 @@ import time
 from datetime import datetime
 
 from telephone.cli.common import print_error, wait_for_interrupt
-from telephone.config import RuntimeConfig, load_config
+from telephone.config import (
+    RuntimeConfig,
+    apply_dashboard_settings,
+    dashboard_settings,
+    load_config,
+    save_config,
+)
 from telephone.coordinator import Coordinator
 from telephone.dashboard import DashboardServer
 from telephone.diagnostics import run_doctor
-from telephone.errors import TelephoneError
+from telephone.errors import ConfigurationError, TelephoneError
+from telephone.haptics.mapper import HapticFeedbackMode, HapticMapperConfig
 from telephone.logging_config import configure_logging
 from telephone.runtime_bootstrap import prefer_active_python_environment
 from telephone.version import __version__
@@ -32,7 +39,26 @@ def build_parser() -> argparse.ArgumentParser:
     subcommands.add_parser("dashboard", help="Start the localhost PC settings dashboard.")
     webxr = subcommands.add_parser(
         "webxr",
-        help="Start LiftCube-v0 with the Galaxy QR/WebXR test client.",
+        help="Start a task with the Galaxy QR/WebXR test client.",
+    )
+    webxr.add_argument(
+        "--force-plot",
+        action="store_true",
+        help="Show a live plot of the measured contact force, for tuning the vibration levels.",
+    )
+    webxr.add_argument(
+        "--haptic-mode",
+        default=HapticFeedbackMode.CONTACT_FORCE.value,
+        choices=[mode.value for mode in HapticFeedbackMode],
+        help=(
+            "How contact is rendered as vibration: off, binary (contact only), "
+            "graded (contact force magnitude), or contact_force (default)."
+        ),
+    )
+    webxr.add_argument(
+        "--environment",
+        default="LiftCube-v0",
+        help="Environment to teleoperate (default: LiftCube-v0).",
     )
     webxr.add_argument(
         "--no-tunnel",
@@ -61,14 +87,23 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _run_coordinator(config: RuntimeConfig) -> int:
+    from telephone.cli.qr import print_terminal_qr
+
     coordinator = Coordinator(config)
     try:
         coordinator.start()
         print(f"Telephone {__version__} is ready.")
         print(f"Dashboard: {coordinator.dashboard.url}")
-        print(f"Pairing: {coordinator.pairing_offer().to_uri()}")
+        print_terminal_qr(coordinator.native_pairing_uri(), label="the Telephone Android app")
         print("Waiting for the Telephone app. Press Ctrl+C to stop.")
-        wait_for_interrupt()
+        try:
+            while True:
+                coordinator.process_gui_events()
+                if coordinator.native_control is not None:
+                    coordinator.native_control.raise_worker_error()
+                time.sleep(1.0 / 60.0)
+        except KeyboardInterrupt:
+            pass
     finally:
         coordinator.stop()
     return 0
@@ -81,10 +116,26 @@ def _run_dashboard(config: RuntimeConfig) -> int:
         "session": {"state": "IDLE", "id": None},
         "capabilities": {"pairing": False, "teleoperation": False, "recording": False},
     }
+    saved = {"config": config}
+
+    def settings_provider():
+        return {
+            **dashboard_settings(saved["config"]),
+            "restart_required": saved["config"] != config,
+        }
+
+    def settings_updater(payload):
+        updated = apply_dashboard_settings(saved["config"], payload)
+        save_config(updated)
+        saved["config"] = updated
+        return {**dashboard_settings(updated), "restart_required": updated != config}
+
     dashboard = DashboardServer(
         host=config.dashboard_host,
         port=config.dashboard_port,
         status_provider=lambda: status,
+        settings_provider=settings_provider,
+        settings_updater=settings_updater,
     )
     try:
         dashboard.start()
@@ -133,7 +184,15 @@ def _run_recover(dataset: str) -> int:
     return 0
 
 
-def _run_webxr(config: RuntimeConfig, *, no_tunnel: bool, record: bool) -> int:
+def _run_webxr(
+    config: RuntimeConfig,
+    *,
+    environment_id: str,
+    haptic_mode: HapticFeedbackMode,
+    force_plot: bool,
+    no_tunnel: bool,
+    record: bool,
+) -> int:
     from telephone.cli.qr import print_terminal_qr
     from telephone.protocol.constants import PROTOCOL_VERSION, SESSION_CONFIG_VERSION
     from telephone.teleop.runner import TeleopRunnerConfig
@@ -143,7 +202,8 @@ def _run_webxr(config: RuntimeConfig, *, no_tunnel: bool, record: bool) -> int:
 
     token = secrets.token_urlsafe(32)
     runtime_holder: dict[str, WebXRTeleopRuntime] = {}
-    dataset_name = f"lift_cube_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}"
+    slug = environment_id.split("-")[0].lower()
+    dataset_name = f"{slug}_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}"
 
     def create_webxr_runtime(*, environment, session_id, credential, config):
         from telephone.datasets.factory import create_session_recorder
@@ -156,7 +216,7 @@ def _run_webxr(config: RuntimeConfig, *, no_tunnel: bool, record: bool) -> int:
             return create_session_recorder(
                 environment=environment,
                 session_config=config,
-                dataset_root=config_runtime.paths.dataset_root,
+                dataset_root=config_runtime.dataset_root_for(config.dataset_profile),
                 transport="webxr",
                 action_config=action_config,
             )
@@ -169,6 +229,7 @@ def _run_webxr(config: RuntimeConfig, *, no_tunnel: bool, record: bool) -> int:
                 )
             ),
             action=action_config,
+            haptic=HapticMapperConfig(feedback_mode=haptic_mode),
         )
         runtime = WebXRTeleopRuntime(
             environment=environment,
@@ -178,6 +239,7 @@ def _run_webxr(config: RuntimeConfig, *, no_tunnel: bool, record: bool) -> int:
             recorder_factory=recorder_factory if recording_enabled else None,
             require_camera_configuration=True,
             camera_preview_enabled=True,
+            force_plot_enabled=force_plot,
             gui_on_main_thread=True,
             config=runtime_config,
         )
@@ -190,6 +252,7 @@ def _run_webxr(config: RuntimeConfig, *, no_tunnel: bool, record: bool) -> int:
         session_runtime_factory=create_webxr_runtime,
         catalog_transports=("webxr",),
         environment_render_mode="human",
+        native_control_enabled=False,
     )
     tunnel: CloudflareTunnel | None = None
     coordinator.start()
@@ -201,9 +264,16 @@ def _run_webxr(config: RuntimeConfig, *, no_tunnel: bool, record: bool) -> int:
             client_id="galaxy-webxr-test-client",
         )
         catalog = coordinator.runtime_catalog(credential.token)
-        if not catalog["compatible_pairs"]:
+        pairs = catalog["compatible_pairs"]
+        if not pairs:
             raise RuntimeError("Telephone catalog has no environment/robot pair.")
-        selected = catalog["compatible_pairs"][0]
+        selected = next((p for p in pairs if p["environment"] == environment_id), None)
+        if selected is None:
+            available = ", ".join(sorted({p["environment"] for p in pairs}))
+            raise ConfigurationError(
+                f"Unknown environment {environment_id!r}.",
+                hint=f"Available environments: {available}.",
+            )
         request = {
             "type": "start_session",
             "protocol_version": PROTOCOL_VERSION,
@@ -242,7 +312,10 @@ def _run_webxr(config: RuntimeConfig, *, no_tunnel: bool, record: bool) -> int:
         print_terminal_qr(phone_url, label="the Galaxy Camera app")
         print(f"Environment: {started.environment} + {started.robot}")
         if record:
-            print(f"LeRobot dataset: {config.paths.dataset_root / dataset_name}")
+            print(
+                "LeRobot dataset: "
+                f"{config.dataset_root_for('default') / dataset_name}"
+            )
             print("Recording: 30 Hz active-time frames, 20 target episodes")
         print("MuJoCo starts after PC camera setup and uses the same Telephone runner.")
         print("Press Ctrl+C, or tap 'End session' on the phone, to stop and save.")
@@ -290,7 +363,14 @@ def dispatch(args: argparse.Namespace, config: RuntimeConfig) -> int:
     if args.command == "dashboard":
         return _run_dashboard(config)
     if args.command == "webxr":
-        return _run_webxr(config, no_tunnel=args.no_tunnel, record=args.record)
+        return _run_webxr(
+            config,
+            environment_id=args.environment,
+            haptic_mode=HapticFeedbackMode(args.haptic_mode),
+            force_plot=args.force_plot,
+            no_tunnel=args.no_tunnel,
+            record=args.record,
+        )
     if args.command == "dev" and args.dev_command == "replay":
         return _run_replay(args.dataset, episode=args.episode, realtime=not args.no_realtime)
     if args.command == "dev" and args.dev_command == "recover":
