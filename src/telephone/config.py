@@ -75,6 +75,11 @@ class RuntimeConfig:
     teleop_motion: Mapping[str, float | bool] = field(
         default_factory=lambda: MappingProxyType({})
     )
+    #: This run's ``--motion`` flags. They win over every saved layer, the
+    #: phone cannot change them, and they are never written to the config file.
+    teleop_motion_run: Mapping[str, float | bool] = field(
+        default_factory=lambda: MappingProxyType({}), compare=False
+    )
 
     @property
     def dataset_profile_ids(self) -> tuple[str, ...]:

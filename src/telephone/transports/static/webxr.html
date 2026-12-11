@@ -4,122 +4,289 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
-  <title>Telephone WebXR</title>
+  <title>Telephone</title>
   <style>
-    :root { color-scheme: dark; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    :root {
+      color-scheme: dark; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      --bg: #0d1117; --panel: #151c24; --line: #2a3542; --text: #f0f4f8; --mute: #9aa6b2;
+      --go: #66e3b4; --clutch: #ffb45e; --clutch-on: #ff744f; --info: #8fc4ff; --warn: #ffd166; --stop: #ff5a52;
+    }
     * { box-sizing: border-box; }
-    html, body {
-      margin: 0; min-height: 100%; overflow-y: auto;
-      background: #0d1117; color: #f0f4f8;
-    }
-    main {
-      min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; gap: 10px;
-      overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch;
-      padding: max(18px, env(safe-area-inset-top)) 16px max(18px, env(safe-area-inset-bottom));
-    }
-    h1 { margin: 0; font-size: 24px; }
-    .subtitle { margin: 0; color: #aeb8c4; }
-    .connection { display: flex; align-items: center; gap: 8px; color: #aeb8c4; }
-    .connection-dot { width: 10px; height: 10px; border-radius: 50%; background: #ff7070; }
-    .connection.connected .connection-dot { background: #66e3b4; }
-    .settings { padding: 12px; border: 1px solid #303b48; border-radius: 12px; background: #151c24; }
-    .settings label { display: block; margin: 8px 0; color: #dbe4ee; }
-    select { width: 100%; margin-top: 6px; padding: 12px; border-radius: 10px; font-size: 17px; }
-    input[type="checkbox"] { width: 20px; height: 20px; vertical-align: middle; margin-right: 8px; }
+    html, body { margin: 0; height: 100%; overflow-y: auto; background: var(--bg); color: var(--text); }
     button {
-      width: 100%; min-height: 54px; border: 0; border-radius: 12px;
-      font-size: 18px; font-weight: 750; color: #07120e; background: #66e3b4;
-      touch-action: pan-y;
+      font: inherit; color: inherit; border: 0; border-radius: 14px; background: #243041;
+      min-height: 48px; padding: 0 14px; touch-action: pan-y;
     }
-    button.secondary { background: #8fc4ff; color: #07121d; }
-    button.warning { background: #ff7070; color: #240606; }
+    button:disabled { opacity: .4; }
+    [hidden] { display: none !important; }
+    main {
+      position: relative; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column;
+      overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch;
+      padding: max(10px, env(safe-area-inset-top)) 16px max(14px, env(safe-area-inset-bottom));
+    }
+    main:xr-overlay { height: 100dvh; }
+
+    /* Top bar: settings, connection or episode, and STOP that never moves. */
+    .topbar { display: grid; grid-template-columns: 52px 1fr auto; align-items: center; gap: 10px; min-height: 52px; z-index: 30; }
+    .icon { width: 48px; padding: 0; font-size: 22px; background: transparent; border: 1px solid var(--line); }
+    .top-center { display: flex; justify-content: center; min-width: 0; }
+    .connection { display: inline-flex; align-items: center; gap: 7px; color: var(--mute); font-size: 14px; white-space: nowrap; }
+    .connection-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--stop); }
+    .connection.connected .connection-dot { background: var(--go); }
+    .episode { min-height: 40px; border-radius: 999px; font-size: 15px; font-weight: 750; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+    .episode.start { background: var(--go); color: #07120e; }
+    .episode.live { background: var(--stop); color: #fff; }
+    .stop { min-width: 76px; min-height: 44px; font-weight: 800; letter-spacing: .04em; background: var(--stop); color: #fff; }
+
+    /* Setup: one primary button at the bottom. */
+    .screen { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+    h1 { margin: 18px 0 4px; font-size: 28px; }
+    .sub { margin: 0 0 18px; color: var(--mute); }
+    .checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+    .checklist li { display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+    .checklist b { display: block; font-size: 16px; }
+    .checklist small { display: block; color: var(--mute); margin-top: 2px; }
+    .mark { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; font-weight: 800; background: #243041; color: var(--mute); }
+    li.done .mark { background: var(--go); color: #07120e; }
+    li.bad .mark { background: var(--stop); color: #fff; }
+    li.busy .mark { background: var(--warn); color: #201a05; }
+    .link { min-height: 36px; background: transparent; color: var(--info); padding: 0 6px; }
+    .panel { margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+    .panel label { display: block; margin: 6px 0; }
+    select { width: 100%; margin-top: 6px; padding: 10px; border-radius: 10px; font-size: 16px; }
+    input[type="checkbox"] { width: 20px; height: 20px; vertical-align: middle; margin-right: 8px; }
+    .message { margin: 14px 0 0; padding: 10px 12px; border-radius: 12px; background: rgba(255, 90, 82, .14); color: #ffc2bd; }
+    .hint-line { margin: auto 0 12px; padding-top: 18px; text-align: center; color: var(--mute); font-size: 14px; }
+    .primary { width: 100%; min-height: 58px; font-size: 19px; font-weight: 800; background: var(--go); color: #07120e; }
+
+    /* Control: status in the middle, thumb controls a third of the way up. */
+    .state-area { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; min-height: 90px; }
+    #state-title { font-size: 30px; font-weight: 800; }
+    #state-sub { margin-top: 4px; color: var(--mute); }
+    .control-dock {
+      display: flex; flex-direction: column; align-items: center; gap: 12px;
+      padding-bottom: clamp(16px, calc(33dvh - 84px), 260px);
+    }
+    .teleop-hint {
+      max-width: 100%; padding: 8px 12px; border-radius: 12px; font-size: 15px; font-weight: 650; text-align: center;
+      background: rgba(255, 209, 102, .16); color: #ffe3a3; border: 1px solid rgba(255, 209, 102, .5);
+    }
+    .teleop-hint.info { background: rgba(143, 196, 255, .12); color: #cfe4ff; border-color: rgba(143, 196, 255, .35); }
+    .grip { min-width: 220px; min-height: 50px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font-weight: 700; }
+    .grip small { color: var(--mute); font-weight: 500; margin-left: 6px; }
     button.engage {
-      min-height: 88px; background: #ffb45e; color: #201105;
-      touch-action: none; user-select: none; -webkit-user-select: none;
+      width: 168px; height: 168px; border-radius: 50%; padding: 0;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+      background: var(--clutch); color: #201105; font-size: 19px; font-weight: 800;
+      touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+      box-shadow: 0 0 0 0 rgba(255, 116, 79, 0); transition: box-shadow .12s, background .12s;
     }
-    button.engage.active { background: #ff744f; color: white; }
-    button:disabled { opacity: .42; }
-    button[hidden], section[hidden] { display: none !important; }
-    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    .recording-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    #recording[data-state="READY"] #episode-start,
-    #recording[data-state="REVIEW"] #episode-discard { grid-column: 1 / -1; }
+    button.engage small { font-size: 13px; font-weight: 600; opacity: .8; }
+    button.engage.active { background: var(--clutch-on); color: #fff; box-shadow: 0 0 0 10px rgba(255, 116, 79, .28); }
+    button.engage.warning { animation: warn-ring 1s ease-in-out infinite; }
+    @keyframes warn-ring { 50% { box-shadow: 0 0 0 10px rgba(255, 209, 102, .45); } }
+
+    /* Whole-screen states: grey when the link is gone, red rim after STOP. */
+    main.disconnected .screen, main.disconnected .top-center { filter: grayscale(1); opacity: .55; }
+    main.estopped { box-shadow: inset 0 0 0 6px var(--stop); }
+    .banner { margin: 10px 0 0; padding: 10px 12px; border-radius: 12px; text-align: center; font-weight: 750; }
+    .banner.grey { background: #2a313a; color: #dbe2ea; }
+    .banner.red { background: rgba(255, 90, 82, .2); color: #ffd0cc; }
+
+    /* Review sheet: only after an episode, STOP stays visible above it. */
+    .sheet {
+      position: absolute; left: 0; right: 0; bottom: 0; z-index: 20;
+      padding: 18px 16px max(18px, env(safe-area-inset-bottom));
+      border-radius: 20px 20px 0 0; background: #1b2430; border-top: 1px solid var(--line);
+      display: grid; gap: 10px;
+    }
+    .sheet h2 { margin: 0; font-size: 21px; }
+    .sheet p { margin: 0 0 4px; color: var(--mute); }
+    .sheet .primary { min-height: 60px; }
+    .hold { position: relative; overflow: hidden; background: transparent; border: 1px solid rgba(255, 90, 82, .6); color: #ffb4ad; touch-action: none; user-select: none; -webkit-user-select: none; }
+    .hold::before { content: ""; position: absolute; inset: 0; width: 0; background: rgba(255, 90, 82, .35); }
+    .hold.holding::before { width: 100%; transition: width .8s linear; }
+    .hold span { position: relative; }
+
+    /* Settings: everything not needed while moving the robot. */
+    .settings-screen {
+      position: absolute; left: 0; right: 0; bottom: 0; top: calc(max(10px, env(safe-area-inset-top)) + 58px);
+      z-index: 25; overflow-y: auto; overscroll-behavior: contain; background: var(--bg);
+      padding: 0 16px max(24px, env(safe-area-inset-bottom));
+    }
+    .settings-head { display: flex; align-items: center; gap: 8px; margin: 4px 0 12px; }
+    .settings-head button { background: transparent; font-size: 18px; font-weight: 750; padding: 0 4px; }
+    .settings-head span { margin-left: auto; color: var(--mute); font-size: 14px; text-align: right; }
+    .group { margin-bottom: 16px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+    .group h2 { margin: 0 0 10px; font-size: 16px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+    .group h2 small { color: var(--mute); font-weight: 500; font-size: 13px; }
+    .field { margin: 12px 0 16px; }
+    .field-head { display: flex; justify-content: space-between; gap: 10px; font-weight: 650; }
+    .field-head output { color: var(--clutch); font-variant-numeric: tabular-nums; }
+    .field small { display: block; color: var(--mute); margin-top: 4px; }
+    .field.pinned small.pin { color: var(--warn); }
+    input[type="range"] { width: 100%; margin: 10px 0 2px; accent-color: var(--clutch); touch-action: pan-y; }
+    .scale { display: flex; justify-content: space-between; color: var(--mute); font-size: 12px; }
+    .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; margin-top: 8px; }
+    .segmented button { min-height: 42px; border: 1px solid var(--line); background: transparent; }
+    .segmented button[aria-pressed="true"] { background: var(--clutch); color: #201105; border-color: var(--clutch); font-weight: 750; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; border-top: 1px solid var(--line); }
+    .group h2 + .row { border-top: 0; }
+    .row .value { color: var(--mute); text-align: right; }
+    .switch { min-width: 64px; min-height: 36px; border-radius: 999px; background: #3a4656; }
+    .switch[aria-checked="true"] { background: var(--go); color: #07120e; font-weight: 750; }
+    .note { color: var(--mute); font-size: 13px; margin: 6px 0 0; }
+    .lock { margin: 0 0 8px; padding: 8px 10px; border-radius: 10px; background: rgba(255, 209, 102, .14); color: #ffe3a3; font-size: 14px; }
+    .text-button { width: 100%; margin-top: 8px; background: transparent; border: 1px solid var(--line); }
+    details summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
     .haptic-debug {
       font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace;
       background: rgba(255, 255, 255, .06); border-radius: 8px;
       padding: 6px 8px; word-break: break-word; color: #b9c4d0;
     }
     .haptic-debug.bad { color: #ffb4a8; }
-    .control-dock { margin-top: auto; display: grid; gap: 8px; }
-    .teleop-hint {
-      padding: 8px 10px; border-radius: 10px; font-size: 15px; font-weight: 650;
-      background: rgba(255, 180, 94, .16); color: #ffd29a; border: 1px solid rgba(255, 180, 94, .45);
+    .end-session { width: 100%; min-height: 54px; background: transparent; border: 1px solid rgba(255, 90, 82, .6); color: #ffb4ad; font-weight: 750; }
+    .end-session.armed { background: var(--stop); color: #fff; }
+    .toast {
+      position: absolute; left: 16px; right: 16px; top: calc(max(10px, env(safe-area-inset-top)) + 60px); z-index: 40;
+      padding: 10px 12px; border-radius: 12px; background: #3b2626; color: #ffd0cc; text-align: center; font-weight: 650;
     }
-    .teleop-hint.info { background: rgba(143, 196, 255, .12); color: #cfe4ff; border-color: rgba(143, 196, 255, .35); }
-    main.xr-active {
-      height: 100vh; height: 100dvh; min-height: 100vh; min-height: 100dvh;
-      gap: 8px; padding-top: max(10px, env(safe-area-inset-top));
-    }
-    main.xr-active .setup-only, main.xr-active .subtitle { display: none; }
-    main.xr-active h1 { font-size: 20px; }
-    main.xr-active .control-dock {
-      position: sticky; bottom: 0; z-index: 2;
-      padding: 8px 0 max(4px, env(safe-area-inset-bottom));
-      background: linear-gradient(transparent, rgba(13, 17, 23, .82) 16px);
-    }
-    main:xr-overlay { height: 100dvh; overflow-y: auto; }
-    @media (max-height: 800px) {
-      main { gap: 7px; padding-left: 12px; padding-right: 12px; }
-      h1 { font-size: 20px; }
-      .subtitle, .connection { font-size: 14px; }
-      .settings { padding: 8px 10px; }
-      .settings label { margin: 5px 0; }
-      select { padding: 8px; font-size: 15px; }
-      button { min-height: 46px; font-size: 16px; }
-      button.engage { min-height: 72px; }
+    @media (max-height: 700px) {
+      h1 { font-size: 23px; margin-top: 8px; }
+      button.engage { width: 140px; height: 140px; font-size: 17px; }
+      .control-dock { gap: 8px; }
     }
   </style>
 </head>
 <body>
   <main>
-    <h1>Telephone · Lift Cube</h1>
-    <p class="subtitle">LiftCube-v0 · Franka-v0 · WebXR test client</p>
-    <div id="connection" class="connection"><span class="connection-dot"></span><span id="connection-text">Not connected</span></div>
-    <section class="settings setup-only">
-      <label>Camera data
-        <select id="camera-count">
-          <option value="0">Do not use cameras</option>
-          <option value="1" selected>1 camera</option>
-          <option value="2">2 cameras</option>
-          <option value="3">3 cameras</option>
-        </select>
-      </label>
-      <label><input id="camera-adjust" type="checkbox" checked>Adjust camera pose on this PC</label>
-      <button id="camera-apply" class="secondary" disabled>Prepare cameras</button>
+    <header class="topbar">
+      <button id="open-settings" class="icon" aria-label="Settings">⚙</button>
+      <div class="top-center">
+        <div id="connection" class="connection"><span class="connection-dot"></span><span id="connection-text"></span></div>
+        <button id="episode" class="episode" hidden disabled></button>
+      </div>
+      <button id="estop" class="stop" disabled>STOP</button>
+    </header>
+    <div id="banner" class="banner" role="alert" hidden></div>
+
+    <section id="setup" class="screen">
+      <h1 id="task-name">Telephone</h1>
+      <p id="task-sub" class="sub"></p>
+      <ol class="checklist">
+        <li id="step-pc"><span class="mark">1</span><div><b data-i18n="step_pc"></b><small id="step-pc-detail"></small></div></li>
+        <li id="step-camera">
+          <span class="mark">2</span>
+          <div><b id="camera-summary"></b><small id="camera-detail"></small></div>
+          <button id="camera-change" class="link" data-i18n="change"></button>
+        </li>
+        <li id="step-ar"><span class="mark">3</span><div><b data-i18n="step_ar"></b><small data-i18n="step_ar_detail"></small></div></li>
+      </ol>
+      <div id="camera-panel" class="panel" hidden>
+        <label><span data-i18n="camera_data"></span>
+          <select id="camera-count">
+            <option value="0" data-i18n="camera_none"></option>
+            <option value="1" selected data-i18n="camera_1"></option>
+            <option value="2" data-i18n="camera_2"></option>
+            <option value="3" data-i18n="camera_3"></option>
+          </select>
+        </label>
+        <label><input id="camera-adjust" type="checkbox" checked><span data-i18n="camera_adjust"></span></label>
+      </div>
+      <p id="setup-message" class="message" role="alert" hidden></p>
+      <p class="hint-line" data-i18n="clutch_reference_hint"></p>
+      <button id="primary" class="primary" disabled></button>
     </section>
-    <button id="start" class="setup-only" disabled>1 · Start AR</button>
-    <button id="zero" class="secondary" disabled>2 · Set neutral pose</button>
-    <div class="row">
-      <button id="gripper" class="secondary" disabled>Gripper: Open</button>
-      <button id="haptics" class="secondary" disabled>Haptics: On</button>
-    </div>
-    <button id="vibe-test" class="secondary">Test vibration (600 ms)</button>
-    <button id="estop" class="warning" disabled>Emergency stop</button>
-    <div id="haptic-debug" class="haptic-debug">haptics: waiting</div>
-    <section id="recording" hidden>
-      <div class="recording-grid">
-        <button id="episode-start" class="secondary" hidden disabled>3 · Start episode</button>
-        <button id="episode-finish" class="secondary" hidden disabled>Finish episode</button>
-        <button id="episode-save" hidden disabled>Save episode</button>
-        <button id="episode-retry" class="secondary" hidden disabled>Retry episode</button>
-        <button id="episode-discard" class="warning" hidden disabled>Discard episode</button>
+
+    <section id="control" class="screen" hidden>
+      <div class="state-area">
+        <div id="state-title"></div>
+        <div id="state-sub"></div>
+      </div>
+      <div class="control-dock">
+        <div id="teleop-hint" class="teleop-hint" role="status" hidden></div>
+        <button id="gripper" class="grip" disabled></button>
+        <button id="engage" class="engage" disabled><span id="engage-label"></span><small id="engage-sub"></small></button>
       </div>
     </section>
-    <div class="control-dock">
-      <div id="teleop-hint" class="teleop-hint" role="status" hidden></div>
-      <button id="engage" class="engage" disabled>4 · Hold to control</button>
-      <button id="end-session" class="secondary" disabled>End session &amp; save</button>
-    </div>
+
+    <section id="review" class="sheet" hidden>
+      <h2 id="review-title"></h2>
+      <p id="review-detail"></p>
+      <button id="episode-save" class="primary" data-i18n="save_episode"></button>
+      <button id="episode-retry" data-i18n="retry_episode"></button>
+      <button id="episode-discard" class="hold"><span data-i18n="hold_to_discard"></span></button>
+      <button id="review-end" class="end-session" hidden></button>
+    </section>
+
+    <section id="settings" class="settings-screen" hidden>
+      <div class="settings-head">
+        <button id="settings-back">‹ <span data-i18n="settings"></span></button>
+        <span id="settings-robot"></span>
+      </div>
+
+      <div id="motion-group" class="group" hidden>
+        <h2><span data-i18n="group_motion"></span><small id="motion-where"></small></h2>
+        <p id="motion-lock" class="lock" hidden></p>
+        <div class="field" data-field="translation_scale">
+          <div class="field-head"><span data-i18n="translation_scale"></span><output></output></div>
+          <input type="range" min="0.25" max="2" step="0.05">
+          <div class="scale"><span data-i18n="precise"></span><span data-i18n="normal"></span><span data-i18n="fast"></span></div>
+          <small class="explain"></small><small class="pin" hidden></small>
+        </div>
+        <div class="field" data-field="rotation_scale">
+          <div class="field-head"><span data-i18n="rotation_scale"></span><output></output></div>
+          <input type="range" min="0.25" max="2" step="0.05">
+          <small class="explain"></small><small class="pin" hidden></small>
+        </div>
+        <div class="field" data-field="max_linear_speed_m_s">
+          <div class="field-head"><span data-i18n="max_speed"></span><output></output></div>
+          <input type="range" min="0.05" max="0.5" step="0.05">
+          <div class="scale"><span data-i18n="slow"></span><span data-i18n="normal"></span><span data-i18n="fast"></span></div>
+          <small class="pin" hidden></small>
+        </div>
+        <div class="field" data-field="position_min_cutoff_hz">
+          <div class="field-head"><span data-i18n="smoothing"></span><output></output></div>
+          <div class="segmented" role="group">
+            <button data-value="2" aria-pressed="false" data-i18n="smoothing_low"></button>
+            <button data-value="1" aria-pressed="false" data-i18n="smoothing_normal"></button>
+            <button data-value="0.5" aria-pressed="false" data-i18n="smoothing_high"></button>
+          </div>
+          <small class="pin" hidden></small>
+        </div>
+        <p class="note" data-i18n="applies_next_clutch"></p>
+        <button id="motion-reset" class="text-button" data-i18n="reset_robot_defaults"></button>
+      </div>
+
+      <div class="group">
+        <h2><span data-i18n="group_feedback"></span><small data-i18n="saved_on_phone"></small></h2>
+        <div class="row"><span data-i18n="haptics"></span><button id="haptics" class="switch" role="switch" aria-checked="true"></button></div>
+        <div class="row"><span data-i18n="vibration_test"></span><button id="vibe-test" data-i18n="run"></button></div>
+      </div>
+
+      <div class="group">
+        <h2><span data-i18n="group_display"></span><small data-i18n="saved_on_phone"></small></h2>
+        <div class="row"><span data-i18n="language"></span>
+          <div class="segmented" role="group" style="margin:0">
+            <button data-language="ko" aria-pressed="false">한국어</button>
+            <button data-language="en" aria-pressed="false">English</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <h2 data-i18n="group_robot"></h2>
+        <div class="row"><span data-i18n="profile"></span><span id="row-robot" class="value"></span></div>
+        <div class="row"><span data-i18n="cameras"></span><span id="row-cameras" class="value"></span></div>
+        <details>
+          <summary data-i18n="diagnostics"></summary>
+          <div id="haptic-debug" class="haptic-debug">haptics: waiting</div>
+        </details>
+      </div>
+
+      <button id="end-session" class="end-session" disabled></button>
+    </section>
+    <div id="toast" class="toast" role="alert" hidden></div>
   </main>
   <script>
     "use strict";
@@ -129,41 +296,188 @@
     const params = new URLSearchParams(location.search);
     const token = params.get("token") || "";
     const recordMode = params.get("record") === "1";
+    const $ = (id) => document.getElementById(id);
     const main = document.querySelector("main");
-    const startButton = document.getElementById("start");
-    const zeroButton = document.getElementById("zero");
-    const gripperButton = document.getElementById("gripper");
-    const estopButton = document.getElementById("estop");
-    const hapticsButton = document.getElementById("haptics");
-    const engageButton = document.getElementById("engage");
-    const endSessionButton = document.getElementById("end-session");
-    const connection = document.getElementById("connection");
-    const connectionText = document.getElementById("connection-text");
-    const cameraCount = document.getElementById("camera-count");
-    const cameraAdjust = document.getElementById("camera-adjust");
-    const cameraApply = document.getElementById("camera-apply");
-    const recordingSection = document.getElementById("recording");
-    const episodeStartButton = document.getElementById("episode-start");
-    const episodeFinishButton = document.getElementById("episode-finish");
-    const episodeSaveButton = document.getElementById("episode-save");
-    const episodeRetryButton = document.getElementById("episode-retry");
-    const episodeDiscardButton = document.getElementById("episode-discard");
 
+    // ---- Text in both languages; the choice is kept on this phone. --------
+    const STRINGS = {
+      en: {
+        settings: "Settings", step_pc: "PC connection", step_ar: "Start AR",
+        step_ar_detail: "Hold the phone comfortably", change: "Change",
+        pc_connecting: "Connecting…", pc_connected: "Connected", pc_lost: "Not connected · restart the session on the PC",
+        camera_data: "Camera data", camera_none: "Do not use cameras", camera_1: "1 camera", camera_2: "2 cameras", camera_3: "3 cameras",
+        camera_adjust: "Adjust camera pose on the PC", cameras_n: (n) => n === 0 ? "No cameras" : n === 1 ? "1 camera" : `${n} cameras`,
+        camera_adjust_on_pc: "Position set on the PC screen", camera_default_pose: "Default position",
+        camera_configuring: "Finish the camera setup on the PC", camera_ready: "Ready",
+        clutch_reference_hint: "Each clutch press takes your pose at that moment as the reference",
+        start: "Start", start_ar: "Start AR", restart_ar: "Start AR again", connecting_button: "Connecting to PC…",
+        configuring_button: "Setting up cameras on the PC…",
+        mode_record: (n) => `Record · ${n} episodes`, mode_teleop: "Teleoperation",
+        connected_chip: "PC connected", disconnected_chip: "Not connected",
+        holding: "Holding", holding_sub: "Press and hold: the robot follows",
+        moving: "Moving", moving_sub: "Let go to stop",
+        no_tracking: "Not tracking", no_tracking_sub: "Point the phone at a textured, well-lit area",
+        waiting_episode: "Ready to record", waiting_episode_sub: "Start the episode at the top",
+        clutch: "Hold to move", clutch_sub_idle: "Follows while held", clutch_sub_active: "Following",
+        grip_open: "✋ Grip · Open", grip_closed: "✊ Grip · Closed", grip_tap_close: "tap: close", grip_tap_open: "tap: open",
+        episode_start: (n) => `● Start episode ${n}`, episode_live: (n, time) => `■ Ep ${n} · ${time}`,
+        episode_cancel: (n) => `✕ Cancel ep ${n}`, episode_count: (n, total) => `Ep ${n}/${total}`, episode_wait: "…",
+        review_title: (n, seconds) => `Episode ${n} · ${seconds} s`,
+        review_success: "Success detected", review_no_success: "Success not detected",
+        failed_title: (n) => `Episode ${n} failed`, complete_title: (total) => `All ${total} episodes recorded`,
+        complete_detail: "End the session to finish saving the dataset.",
+        save_episode: "Save episode", retry_episode: "Retry", hold_to_discard: "Hold to discard",
+        end_session: "End session & save…", end_session_confirm: "Tap again to end the session", ending: "Saving on the PC — keep this page open",
+        disconnected_banner: "Disconnected · robot stopped", disconnected_title: "Disconnected", estop_title: "Emergency stop", estop_banner: "Emergency stop · restart the session on the PC",
+        group_motion: "Motion", motion_where_pc: (name) => `${name} profile · saved on the PC`, motion_where_session: "This session only",
+        translation_scale: "Movement sensitivity", rotation_scale: "Rotation sensitivity", max_speed: "Top speed", smoothing: "Hand-shake filter",
+        precise: "Precise", normal: "Normal", fast: "Fast", slow: "Slow",
+        smoothing_low: "Light", smoothing_normal: "Normal", smoothing_high: "Strong",
+        hand_to_robot: (cm) => `Hand 10 cm → robot ${cm} cm`, wrist_to_robot: (deg) => `Wrist 30° → robot ${deg}°`,
+        pinned: "Fixed for this run (--motion)", applies_next_clutch: "Takes effect from your next clutch press",
+        reset_robot_defaults: "Reset this robot to defaults", locked_episode: "You can change motion settings after the episode ends.",
+        group_feedback: "Feedback", group_display: "Display", group_robot: "Robot", saved_on_phone: "saved on this phone",
+        haptics: "Haptics", on: "On", off: "Off", vibration_test: "Vibration test", run: "Run", language: "Language",
+        profile: "Profile", cameras: "Cameras", diagnostics: "Diagnostics",
+        settings_error: { out_of_range: "That value is outside the allowed range.", pinned: "That setting is fixed for this run.",
+          episode_active: "Settings can change after the episode ends.", save_failed: "The PC could not save the profile.",
+          invalid: "The PC rejected that setting." },
+        webxr_unavailable: "WebXR is not available. Use Chrome on an ARCore phone.",
+        arcore_unavailable: "AR is not available. Update Chrome and Google Play Services for AR.",
+        ar_failed: "AR could not start.", connection_failed: "Could not reach the PC.",
+        haptics_unavailable: "This browser cannot vibrate.",
+        hints: {
+          tracking_speed_limited: ["info", "Moving at the speed limit · slow down a little"],
+          tracking_joint_limit: ["warn", "Joint limit · move back toward the start pose"],
+          tracking_near_singularity: ["warn", "Arm nearly straight or folded · change the wrist angle"],
+          tracking_self_collision: ["warn", "The arm would hit itself · move another way"],
+          tracking_target_unreachable: ["warn", "Out of reach · move back"],
+          release_clutch_to_resume: ["info", "Let go of the clutch, then press again"],
+        },
+      },
+      ko: {
+        settings: "설정", step_pc: "PC 연결", step_ar: "AR 시작",
+        step_ar_detail: "폰을 들고 편하게 서세요", change: "변경",
+        pc_connecting: "연결 중…", pc_connected: "연결됨", pc_lost: "연결 안 됨 · PC에서 세션을 다시 시작하세요",
+        camera_data: "카메라 데이터", camera_none: "카메라 사용 안 함", camera_1: "카메라 1대", camera_2: "카메라 2대", camera_3: "카메라 3대",
+        camera_adjust: "PC에서 카메라 위치 조정", cameras_n: (n) => n === 0 ? "카메라 없음" : `카메라 ${n}대`,
+        camera_adjust_on_pc: "위치는 PC 화면에서 조정", camera_default_pose: "기본 위치 사용",
+        camera_configuring: "PC에서 카메라 설정을 마치세요", camera_ready: "준비됨",
+        clutch_reference_hint: "클러치를 누를 때마다 그 자세가 기준이 됩니다",
+        start: "시작", start_ar: "AR 시작", restart_ar: "AR 다시 시작", connecting_button: "PC 연결 중…",
+        configuring_button: "PC에서 카메라 설정 중…",
+        mode_record: (n) => `녹화 · 에피소드 ${n}개`, mode_teleop: "텔레옵",
+        connected_chip: "PC 연결됨", disconnected_chip: "연결 안 됨",
+        holding: "대기", holding_sub: "누르고 있으면 로봇이 따라옵니다",
+        moving: "조작 중", moving_sub: "손을 떼면 멈춥니다",
+        no_tracking: "추적 안 됨", no_tracking_sub: "밝고 무늬가 있는 곳을 비추세요",
+        waiting_episode: "녹화 대기", waiting_episode_sub: "위에서 에피소드를 시작하세요",
+        clutch: "누르고 움직이기", clutch_sub_idle: "누르는 동안 따라옴", clutch_sub_active: "따라오는 중",
+        grip_open: "✋ 그리퍼 · 열림", grip_closed: "✊ 그리퍼 · 닫힘", grip_tap_close: "탭: 닫기", grip_tap_open: "탭: 열기",
+        episode_start: (n) => `● 에피소드 ${n} 시작`, episode_live: (n, time) => `■ Ep ${n} · ${time}`,
+        episode_cancel: (n) => `✕ Ep ${n} 취소`, episode_count: (n, total) => `Ep ${n}/${total}`, episode_wait: "…",
+        review_title: (n, seconds) => `에피소드 ${n} · ${seconds}초`,
+        review_success: "성공 감지됨", review_no_success: "성공 감지 안 됨",
+        failed_title: (n) => `에피소드 ${n} 실패`, complete_title: (total) => `에피소드 ${total}개 녹화 완료`,
+        complete_detail: "세션을 종료하면 데이터셋 저장이 끝납니다.",
+        save_episode: "에피소드 저장", retry_episode: "다시 하기", hold_to_discard: "길게 눌러 폐기",
+        end_session: "세션 종료 및 저장…", end_session_confirm: "한 번 더 누르면 세션을 종료합니다", ending: "PC에서 저장 중 · 이 화면을 닫지 마세요",
+        disconnected_banner: "연결 끊김 · 로봇 정지됨", disconnected_title: "연결 끊김", estop_title: "비상정지", estop_banner: "비상정지 · PC에서 세션을 다시 시작하세요",
+        group_motion: "조작", motion_where_pc: (name) => `${name} 프로필 · PC에 저장`, motion_where_session: "이번 세션에만 적용",
+        translation_scale: "이동 감도", rotation_scale: "회전 감도", max_speed: "최대 속도", smoothing: "손떨림 보정",
+        precise: "정밀", normal: "보통", fast: "빠름", slow: "느림",
+        smoothing_low: "약", smoothing_normal: "보통", smoothing_high: "강",
+        hand_to_robot: (cm) => `손 10 cm → 로봇 ${cm} cm`, wrist_to_robot: (deg) => `손목 30° → 로봇 ${deg}°`,
+        pinned: "이번 실행에서 고정됨 (--motion)", applies_next_clutch: "다음에 클러치를 누를 때부터 적용됩니다",
+        reset_robot_defaults: "이 로봇 기본값으로 되돌리기", locked_episode: "에피소드가 끝난 뒤 바꿀 수 있어요.",
+        group_feedback: "피드백", group_display: "화면", group_robot: "로봇", saved_on_phone: "이 폰에 저장",
+        haptics: "햅틱", on: "켜짐", off: "꺼짐", vibration_test: "진동 테스트", run: "실행", language: "언어",
+        profile: "프로필", cameras: "카메라", diagnostics: "진단",
+        settings_error: { out_of_range: "허용 범위를 벗어난 값입니다.", pinned: "이번 실행에서 고정된 설정입니다.",
+          episode_active: "에피소드가 끝난 뒤 바꿀 수 있어요.", save_failed: "PC가 프로필을 저장하지 못했습니다.",
+          invalid: "PC가 이 설정을 받아들이지 않았습니다." },
+        webxr_unavailable: "WebXR를 쓸 수 없습니다. ARCore 폰의 Chrome을 쓰세요.",
+        arcore_unavailable: "AR을 쓸 수 없습니다. Chrome과 Google Play AR 서비스를 업데이트하세요.",
+        ar_failed: "AR을 시작하지 못했습니다.", connection_failed: "PC에 연결하지 못했습니다.",
+        haptics_unavailable: "이 브라우저는 진동을 지원하지 않습니다.",
+        hints: {
+          tracking_speed_limited: ["info", "속도 제한 중 · 조금 천천히"],
+          tracking_joint_limit: ["warn", "관절 한계 근처 · 시작 자세 쪽으로"],
+          tracking_near_singularity: ["warn", "팔이 거의 펴지거나 접힘 · 손목 각도를 바꾸세요"],
+          tracking_self_collision: ["warn", "팔끼리 부딪힐 자세 · 다른 방향으로"],
+          tracking_target_unreachable: ["warn", "닿을 수 없는 위치 · 뒤로"],
+          release_clutch_to_resume: ["info", "클러치에서 손을 뗐다가 다시 누르세요"],
+        },
+      },
+    };
+    const LANGUAGE_KEY = "telephone.language";
+    const HAPTICS_KEY = "telephone.haptics";
+    function storedLanguage() {
+      try { const value = localStorage.getItem(LANGUAGE_KEY); if (value in STRINGS) return value; } catch (_) {}
+      return (navigator.language || "").toLowerCase().startsWith("ko") ? "ko" : "en";
+    }
+    let language = storedLanguage();
+    function t(key, ...args) {
+      const value = STRINGS[language][key] ?? STRINGS.en[key] ?? key;
+      return typeof value === "function" ? value(...args) : value;
+    }
+
+    // ---- Elements -------------------------------------------------------
+    const settingsButton = $("open-settings");
+    const estopButton = $("estop");
+    const episodeButton = $("episode");
+    const connection = $("connection");
+    const connectionText = $("connection-text");
+    const banner = $("banner");
+    const setupScreen = $("setup");
+    const controlScreen = $("control");
+    const primaryButton = $("primary");
+    const setupMessage = $("setup-message");
+    const cameraCount = $("camera-count");
+    const cameraAdjust = $("camera-adjust");
+    const cameraChange = $("camera-change");
+    const cameraPanel = $("camera-panel");
+    const gripperButton = $("gripper");
+    const engageButton = $("engage");
+    const teleopHint = $("teleop-hint");
+    const reviewSheet = $("review");
+    const episodeSaveButton = $("episode-save");
+    const episodeRetryButton = $("episode-retry");
+    const episodeDiscardButton = $("episode-discard");
+    const reviewEndButton = $("review-end");
+    const settingsScreen = $("settings");
+    const hapticsButton = $("haptics");
+    const endSessionButton = $("end-session");
+    const hapticDebug = $("haptic-debug");
+    const toast = $("toast");
+
+    // ---- State ----------------------------------------------------------
     let websocket = null;
+    let connected = false;
+    let connectionLost = false;
     let xrSession = null;
+    let xrActive = false;
     let referenceSpace = null;
     let gl = null;
     let tracking = false;
-    let ready = false;
     let clutch = false;
     let gripper = 0.0;
     let emergencyStop = false;
-    let sent = 0;
+    let sessionEnding = false;
+    let settingsOpen = false;
     let latestPosition = [0, 0, 0];
     let latestOrientation = [0, 0, 0, 1];
+    let sessionInfo = null;
+    let cameraState = "WAITING";
+    let cameraIds = null;
+    let teleopReason = "";
+    let teleopSafetyState = "";
     let recordingState = recordMode ? "CONNECTING" : "DISABLED";
     let recordingFrames = 0;
-    let cameraConfigurationComplete = false;
+    let recording = { completed_episodes: 0, target_episodes: 0, success: false, error: null };
+    let motionSettings = null;
+    let settingsSeq = 0;
+    const pendingSettings = new Map();
     const recordingStorageKey = `telephone.recording.${token}.`;
     let recordingClientId = sessionStorage.getItem(`${recordingStorageKey}client_id`);
     if (!recordingClientId) {
@@ -181,8 +495,8 @@
     } catch (_) {
       sessionStorage.removeItem(`${recordingStorageKey}pending`);
     }
-    if (recordMode) recordingSection.hidden = false;
 
+    // ---- Contact haptics ------------------------------------------------
     class HapticController {
       constructor() {
         this.enabled = true;
@@ -312,36 +626,28 @@
     }
 
     const haptics = new HapticController();
+    try { haptics.enabled = localStorage.getItem(HAPTICS_KEY) !== "off"; } catch (_) {}
 
-    function setConnected(connected) {
-      connection.classList.toggle("connected", connected);
-      connectionText.textContent = connected ? "PC connected" : "Not connected";
-    }
-
-    // Why the arm may not be following the phone, shown while controlling.
-    const TELEOP_HINTS = {
-      tracking_speed_limited: ["info", "Moving at the speed limit"],
-      tracking_joint_limit: ["warn", "Joint limit: move back toward the start pose"],
-      tracking_near_singularity: ["warn", "Arm nearly straight or folded: change the wrist angle"],
-      tracking_self_collision: ["warn", "The arm would hit itself: move another way"],
-      tracking_target_unreachable: ["warn", "Out of reach: move back"],
+    // Short state-change cues, shaped unlike contact feedback so they are not
+    // mistaken for it. Contact feedback resumes once the cue has played.
+    const CUES = {
+      clutch: [MIN_PULSE_MS],
+      warning: [60, 80, 60],
+      disconnected: [450],
+      emergency: [400, 150, 400],
     };
-    const teleopHint = document.getElementById("teleop-hint");
-    function updateTeleopHint(update) {
-      const hint = update.safety_state === "CONTROLLING" ? TELEOP_HINTS[update.safety_reason] : undefined;
-      teleopHint.hidden = !hint;
-      if (!hint) return;
-      teleopHint.classList.toggle("info", hint[0] === "info");
-      teleopHint.textContent = hint[1];
-    }
-
-    function status(title, extra = "") {
-      if (["Disconnected", "Connection failed"].includes(title)) setConnected(false);
-      if (title.toLowerCase().includes("failed") || title.toLowerCase().includes("unavailable")) {
-        console.warn(title, extra);
+    function cue(name) {
+      if (!haptics.enabled || !haptics.supported) return;
+      const pattern = CUES[name];
+      if (haptics.timer !== null) clearTimeout(haptics.timer);
+      haptics.timer = null;
+      haptics.vibrate(pattern);
+      if (haptics.mode !== "NONE") {
+        haptics.timer = setTimeout(() => haptics.tick(), pattern.reduce((sum, ms) => sum + ms, 0));
       }
     }
 
+    // ---- Messages to the PC --------------------------------------------
     function sourceTimestampNs() {
       return Math.floor(performance.now() * 1000000);
     }
@@ -362,78 +668,81 @@
       };
     }
 
+    function socketOpen() { return websocket && websocket.readyState === WebSocket.OPEN; }
+
     function send(event = "POSE", overrides = {}) {
-      if (!websocket || websocket.readyState !== WebSocket.OPEN) return;
+      if (!socketOpen()) return;
       if (websocket.bufferedAmount > 65536) return;
       websocket.send(JSON.stringify(packet(event, overrides)));
-      sent += 1;
     }
 
-    function sendStopSession() {
-      if (!websocket || websocket.readyState !== WebSocket.OPEN) return false;
-      websocket.send(JSON.stringify({
-        type: "webxr_stop_session",
-        protocol_version: PROTOCOL_VERSION,
-      }));
+    function sendJson(payload) {
+      if (!socketOpen()) return false;
+      websocket.send(JSON.stringify(payload));
       return true;
     }
 
+    function sendStopSession() {
+      return sendJson({ type: "webxr_stop_session", protocol_version: PROTOCOL_VERSION });
+    }
+
     function connect() {
-      if (!token) throw new Error("QR access token is missing.");
-      if (websocket && websocket.readyState === WebSocket.OPEN) return Promise.resolve();
+      if (!token) return Promise.reject(new Error("QR access token is missing."));
+      if (socketOpen()) return Promise.resolve();
       return new Promise((resolve, reject) => {
         const scheme = location.protocol === "https:" ? "wss" : "ws";
         websocket = new WebSocket(`${scheme}://${location.host}/ws?token=${encodeURIComponent(token)}`);
         websocket.onopen = () => {
-          setConnected(true);
-          cameraApply.disabled = false;
-          endSessionButton.disabled = false;
+          connected = true;
+          connectionLost = false;
           if (recordingPending) websocket.send(JSON.stringify(recordingPending));
+          render();
           resolve();
         };
         websocket.onerror = () => reject(new Error("Telephone WebSocket connection failed."));
         websocket.onclose = () => {
+          const wasConnected = connected;
+          connected = false;
+          connectionLost = true;
           haptics.setSuspended(true);
           release("SESSION_STOPPED");
-          ready = false;
-          zeroButton.disabled = true;
-          engageButton.disabled = true;
-          gripperButton.disabled = true;
-          estopButton.disabled = true;
-          hapticsButton.disabled = true;
-          cameraApply.disabled = true;
-          startButton.disabled = true;
-          endSessionButton.disabled = true;
-          updateRecordingButtons();
-          status("Disconnected", "Return to the PC and restart the Telephone WebXR session.");
+          if (wasConnected && !sessionEnding) cue("disconnected");
+          render();
         };
         websocket.onmessage = (message) => {
           let feedback;
           try { feedback = JSON.parse(message.data); } catch (_) { return; }
           if (feedback.type === "recording_status") updateRecording(feedback);
           else if (feedback.type === "camera_setup_status") updateCameraSetup(feedback);
-          else if (feedback.type === "teleop_status") updateTeleopHint(feedback);
+          else if (feedback.type === "teleop_status") updateTeleopStatus(feedback);
+          else if (feedback.type === "teleop_settings") updateMotionSettings(feedback);
+          else if (feedback.type === "session_info") { sessionInfo = feedback; render(); }
           else haptics.accept(feedback);
         };
       });
     }
 
+    // ---- AR -------------------------------------------------------------
+    function showSetupMessage(key, detail = "") {
+      setupMessage.hidden = !key;
+      setupMessage.textContent = key ? t(key) : "";
+      if (detail) console.warn(detail);
+    }
+
     async function startAR() {
-      if (!cameraConfigurationComplete) return;
-      if (!navigator.xr) { status("WebXR unavailable", "Use Galaxy Chrome with ARCore installed."); return; }
+      if (cameraState !== "COMPLETE") return;
+      showSetupMessage("");
+      if (!navigator.xr) { showSetupMessage("webxr_unavailable"); return; }
       let supported = false;
       try { supported = await navigator.xr.isSessionSupported("immersive-ar"); } catch (_) {}
-      if (!supported) {
-        status("ARCore unavailable", "Update Chrome and Google Play Services for AR.");
-        return;
-      }
-      try { await connect(); } catch (error) { status("Connection failed", String(error)); return; }
+      if (!supported) { showSetupMessage("arcore_unavailable"); return; }
+      try { await connect(); } catch (error) { showSetupMessage("connection_failed", String(error)); return; }
       try {
         xrSession = await navigator.xr.requestSession("immersive-ar", {
           optionalFeatures: ["dom-overlay", "local-floor"],
-          domOverlay: { root: document.querySelector("main") },
+          domOverlay: { root: main },
         });
-      } catch (error) { status("AR start failed", String(error)); return; }
+      } catch (error) { showSetupMessage("ar_failed", String(error)); return; }
 
       const canvas = document.createElement("canvas");
       gl = canvas.getContext("webgl", { xrCompatible: true });
@@ -445,27 +754,19 @@
       try { referenceSpace = await xrSession.requestReferenceSpace("local"); }
       catch (_) { referenceSpace = await xrSession.requestReferenceSpace("viewer"); }
 
-      startButton.disabled = true;
+      xrActive = true;
       main.classList.add("xr-active");
-      zeroButton.disabled = false;
-      gripperButton.disabled = false;
-      estopButton.disabled = false;
-      hapticsButton.disabled = false;
       haptics.setSuspended(false);
-      status("Tracking", "Hold the phone comfortably, then set the neutral pose.");
       xrSession.addEventListener("end", () => {
+        xrActive = false;
         main.classList.remove("xr-active");
         haptics.setSuspended(true);
         tracking = false;
         release("TRACKING_LOST");
-        ready = false;
-        startButton.disabled = false;
-        zeroButton.disabled = true;
-        engageButton.disabled = true;
-        updateRecordingButtons();
-        status("AR ended", "Start AR again to continue.");
+        render();
       });
       xrSession.requestAnimationFrame(onXRFrame);
+      render();
     }
 
     function onXRFrame(_, frame) {
@@ -476,33 +777,103 @@
         const q = pose.transform.orientation;
         latestPosition = [p.x, p.y, p.z];
         latestOrientation = [q.x, q.y, q.z, q.w];
-        tracking = true;
+        if (!tracking) {
+          tracking = true;
+          haptics.setSuspended(false);
+          render();
+        }
         send();
       } else if (tracking) {
         haptics.setSuspended(true);
         tracking = false;
-        ready = false;
         release("TRACKING_LOST");
-        engageButton.disabled = true;
-        updateRecordingButtons();
-        status("Tracking lost", "Move to a textured, well-lit area and set the neutral pose again.");
+        render();
       }
       const layer = frame.session.renderState.baseLayer;
       gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     }
 
+    // ---- Clutch, gripper, STOP -----------------------------------------
     function release(event = "CLUTCH_RELEASED") {
       const wasPressed = clutch;
       clutch = false;
       engageButton.classList.remove("active");
       if (wasPressed || event !== "CLUTCH_RELEASED") send(event, { clutch: false });
+      if (wasPressed) renderControl();
+    }
+
+    function canEngage() {
+      if (!connected || !xrActive || !tracking || emergencyStop || settingsOpen || sessionEnding) return false;
+      if (!recordMode) return true;
+      return episodeActive() && recordingPending === null;
+    }
+
+    engageButton.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      if (!canEngage()) return;
+      clutch = true;
+      engageButton.classList.add("active");
+      send("CLUTCH_PRESSED");
+      cue("clutch");
+      renderControl();
+    });
+    ["pointerup", "pointercancel", "pointerleave"].forEach((name) =>
+      engageButton.addEventListener(name, (event) => { event.preventDefault(); release(); }));
+
+    gripperButton.addEventListener("click", () => {
+      gripper = gripper > 0.5 ? 0.0 : 1.0;
+      send("GRIPPER_CHANGED");
+      renderControl();
+    });
+
+    estopButton.addEventListener("click", () => {
+      if (emergencyStop) return;
+      emergencyStop = true;
+      release("EMERGENCY_STOP");
+      cue("emergency");
+      render();
+    });
+
+    // ---- Server state ---------------------------------------------------
+    function updateTeleopStatus(update) {
+      const previous = teleopHintKey();
+      teleopSafetyState = update.safety_state;
+      teleopReason = update.safety_reason;
+      const current = teleopHintKey();
+      if (current && current !== previous && t("hints")[current][0] === "warn") cue("warning");
+      renderControl();
+    }
+
+    function teleopHintKey() {
+      const hints = STRINGS.en.hints;
+      if (teleopReason === "release_clutch_to_resume" && clutch) return teleopReason;
+      return teleopSafetyState === "CONTROLLING" && hints[teleopReason] ? teleopReason : "";
+    }
+
+    function episodeActive() {
+      return ["ARMED", "CAPTURING", "PAUSED"].includes(recordingState);
+    }
+
+    function updateRecording(payload) {
+      recordingState = payload.state;
+      recordingFrames = payload.frames;
+      recording = payload;
+      const acknowledgement = payload.command_ack;
+      if (
+        recordingPending && acknowledgement &&
+        acknowledgement.command_client_id === recordingPending.command_client_id &&
+        acknowledgement.command_seq === recordingPending.command_seq
+      ) {
+        recordingPending = null;
+        sessionStorage.removeItem(`${recordingStorageKey}pending`);
+      }
+      if (!episodeActive()) release();
+      render();
     }
 
     function sendRecording(command) {
-      if (
-        !recordMode || recordingPending || !websocket || websocket.readyState !== WebSocket.OPEN
-      ) return;
+      if (!recordMode || recordingPending || !socketOpen()) return;
       release();
       recordingPending = {
         type: "webxr_recording",
@@ -514,143 +885,429 @@
       recordingCommandSeq += 1;
       sessionStorage.setItem(`${recordingStorageKey}next_seq`, String(recordingCommandSeq));
       sessionStorage.setItem(`${recordingStorageKey}pending`, JSON.stringify(recordingPending));
-      updateRecordingButtons();
       websocket.send(JSON.stringify(recordingPending));
+      render();
     }
 
-    function updateRecordingButtons() {
-      const active = ["ARMED", "CAPTURING", "PAUSED"].includes(recordingState);
-      const waiting = recordingPending !== null;
-      recordingSection.dataset.state = recordingState;
-      episodeStartButton.hidden = recordingState !== "READY";
-      episodeFinishButton.hidden = !active;
-      episodeSaveButton.hidden = recordingState !== "REVIEW";
-      episodeRetryButton.hidden = recordingState !== "REVIEW";
-      episodeDiscardButton.hidden = !active && !["REVIEW", "FAILED"].includes(recordingState);
-      episodeStartButton.disabled = waiting || !ready || !tracking || recordingState !== "READY";
-      episodeFinishButton.disabled = waiting || !active || recordingFrames < 1;
-      episodeSaveButton.disabled = waiting || recordingState !== "REVIEW";
-      episodeRetryButton.disabled = waiting || recordingState !== "REVIEW";
-      episodeDiscardButton.disabled = waiting || (
-        !active && recordingState !== "REVIEW" && recordingState !== "FAILED"
-      );
-      engageButton.disabled = !ready || !tracking || emergencyStop || !active || waiting;
-    }
-
-    function updateRecording(payload) {
-      recordingState = payload.state;
-      recordingFrames = payload.frames;
-      const acknowledgement = payload.command_ack;
-      if (
-        recordingPending && acknowledgement &&
-        acknowledgement.command_client_id === recordingPending.command_client_id &&
-        acknowledgement.command_seq === recordingPending.command_seq
-      ) {
-        recordingPending = null;
-        sessionStorage.removeItem(`${recordingStorageKey}pending`);
-      }
-      updateRecordingButtons();
-    }
+    setInterval(() => {
+      if (recordingPending && socketOpen()) websocket.send(JSON.stringify(recordingPending));
+    }, 1000);
 
     function selectedCameraIds() {
       return ["front", "side", "top"].slice(0, Number(cameraCount.value));
     }
 
     function updateCameraSetup(payload) {
-      if (payload.state === "COMPLETE") {
-        cameraConfigurationComplete = true;
-        cameraApply.textContent = "Cameras ready";
-        cameraApply.disabled = true;
-        cameraCount.disabled = true;
-        cameraAdjust.disabled = true;
-        startButton.disabled = false;
-      } else if (["CANCELED", "ERROR"].includes(payload.state)) {
-        cameraConfigurationComplete = false;
-        cameraApply.textContent = "Prepare cameras";
-        cameraApply.disabled = false;
-        if (payload.error) window.alert(payload.error);
-      } else if (payload.state === "CONFIGURING") {
-        cameraApply.textContent = "Complete setup on the PC";
-        cameraApply.disabled = true;
+      cameraState = payload.state;
+      if (payload.state === "COMPLETE") cameraIds = payload.camera_ids || [];
+      if (["CANCELED", "ERROR"].includes(payload.state) && payload.error) {
+        setupMessage.hidden = false;
+        setupMessage.textContent = payload.error;
       }
+      render();
     }
 
     function submitCameraConfiguration() {
-      if (!websocket || websocket.readyState !== WebSocket.OPEN) return;
-      cameraConfigurationComplete = false;
-      cameraApply.disabled = true;
-      websocket.send(JSON.stringify({
+      if (!socketOpen()) return;
+      showSetupMessage("");
+      cameraState = "CONFIGURING";
+      cameraPanel.hidden = true;
+      sendJson({
         type: "webxr_camera_config",
         protocol_version: PROTOCOL_VERSION,
         camera_ids: selectedCameraIds(),
         adjust: cameraAdjust.checked && Number(cameraCount.value) > 0,
-      }));
+      });
+      render();
     }
 
-    setInterval(() => {
-      if (recordingPending && websocket && websocket.readyState === WebSocket.OPEN) {
-        websocket.send(JSON.stringify(recordingPending));
-      }
-    }, 1000);
+    // ---- Motion settings (this robot's profile on the PC) ---------------
+    const motionFields = [...document.querySelectorAll("#motion-group .field")];
 
-    startButton.addEventListener("click", startAR);
-    cameraApply.addEventListener("click", submitCameraConfiguration);
-    cameraCount.addEventListener("change", () => {
-      cameraAdjust.disabled = Number(cameraCount.value) === 0;
-      if (Number(cameraCount.value) === 0) cameraAdjust.checked = false;
+    function updateMotionSettings(payload) {
+      motionSettings = payload;
+      if (payload.ack_seq !== null && pendingSettings.has(payload.ack_seq)) {
+        pendingSettings.delete(payload.ack_seq);
+        if (payload.error) showToast(t("settings_error")[payload.error.code] || payload.error.message);
+      }
+      renderSettings();
+    }
+
+    function sendMotion(values, reset = false) {
+      const seq = settingsSeq;
+      settingsSeq += 1;
+      const message = { type: "webxr_settings", protocol_version: PROTOCOL_VERSION, settings_seq: seq };
+      if (reset) message.reset = true; else message.motion = values;
+      if (sendJson(message)) pendingSettings.set(seq, values);
+    }
+
+    for (const field of motionFields) {
+      const name = field.dataset.field;
+      const slider = field.querySelector("input[type=range]");
+      if (slider) {
+        slider.addEventListener("input", () => describeField(field, Number(slider.value)));
+        slider.addEventListener("change", () => {
+          sendMotion({ [name]: Number(slider.value) });
+          slider.blur();  // let the PC's answer (or a refusal's revert) show
+        });
+      }
+      for (const option of field.querySelectorAll(".segmented button")) {
+        option.addEventListener("click", () => sendMotion({ [name]: Number(option.dataset.value) }));
+      }
+    }
+    $("motion-reset").addEventListener("click", () => sendMotion({}, true));
+
+    function describeField(field, value) {
+      const name = field.dataset.field;
+      const output = field.querySelector("output");
+      const explain = field.querySelector(".explain");
+      if (name === "translation_scale") {
+        output.textContent = `${value.toFixed(2)}×`;
+        explain.textContent = t("hand_to_robot", (10 * value).toFixed(1).replace(/\.0$/, ""));
+      } else if (name === "rotation_scale") {
+        output.textContent = `${value.toFixed(2)}×`;
+        explain.textContent = t("wrist_to_robot", Math.round(30 * value));
+      } else if (name === "max_linear_speed_m_s") {
+        output.textContent = `${value.toFixed(2)} m/s`;
+      } else if (name === "position_min_cutoff_hz") {
+        output.textContent = `${value.toFixed(1)} Hz`;
+        for (const option of field.querySelectorAll(".segmented button")) {
+          option.setAttribute("aria-pressed", String(Math.abs(Number(option.dataset.value) - value) < 1e-6));
+        }
+      }
+    }
+
+    function renderSettings() {
+      const group = $("motion-group");
+      group.hidden = !motionSettings;
+      $("settings-robot").textContent = sessionInfo?.robot_name || motionSettings?.robot_name || "";
+      $("row-robot").textContent = motionSettings?.robot_name || sessionInfo?.robot_name || "—";
+      $("row-cameras").textContent = cameraIds === null ? "—" : t("cameras_n", cameraIds.length);
+      if (motionSettings) {
+        $("motion-where").textContent = motionSettings.persistent
+          ? t("motion_where_pc", motionSettings.robot_name) : t("motion_where_session");
+        const locked = !motionSettings.editable;
+        const lock = $("motion-lock");
+        lock.hidden = !locked;
+        lock.textContent = locked ? t("locked_episode") : "";
+        const pinned = new Set(motionSettings.pinned || []);
+        for (const field of motionFields) {
+          const name = field.dataset.field;
+          const value = motionSettings.values[name];
+          const [low, high] = motionSettings.limits[name] || [0, 0];
+          const disabled = locked || pinned.has(name) || !connected;
+          field.classList.toggle("pinned", pinned.has(name));
+          const pin = field.querySelector(".pin");
+          pin.hidden = !pinned.has(name);
+          pin.textContent = t("pinned");
+          const slider = field.querySelector("input[type=range]");
+          // Leave a slider alone while the finger is still on it.
+          const dragging = slider !== null && document.activeElement === slider && !disabled;
+          if (slider) {
+            slider.min = String(low);
+            slider.max = String(high);
+            if (!dragging) slider.value = String(value);
+            slider.disabled = disabled;
+          }
+          for (const option of field.querySelectorAll(".segmented button")) option.disabled = disabled;
+          describeField(field, dragging ? Number(slider.value) : value);
+        }
+        $("motion-reset").disabled = locked || !connected;
+      }
+      hapticsButton.setAttribute("aria-checked", String(haptics.enabled));
+      hapticsButton.textContent = haptics.enabled ? t("on") : t("off");
+      for (const option of document.querySelectorAll("[data-language]")) {
+        option.setAttribute("aria-pressed", String(option.dataset.language === language));
+      }
+      endSessionButton.disabled = !connected || sessionEnding;
+      if (!endSessionButton.classList.contains("armed")) {
+        endSessionButton.textContent = sessionEnding ? t("ending") : t("end_session");
+      }
+    }
+
+    function openSettings(open) {
+      settingsOpen = open;
+      if (open) release();  // the robot holds still while settings are open
+      settingsScreen.hidden = !open;
+      // Keep its grid slot so STOP does not move.
+      settingsButton.style.visibility = open ? "hidden" : "";
+      render();
+    }
+    settingsButton.addEventListener("click", () => openSettings(true));
+    $("settings-back").addEventListener("click", () => openSettings(false));
+
+    hapticsButton.addEventListener("click", () => {
+      haptics.setEnabled(!haptics.enabled);
+      try { localStorage.setItem(HAPTICS_KEY, haptics.enabled ? "on" : "off"); } catch (_) {}
+      if (haptics.enabled && !haptics.supported) showToast(t("haptics_unavailable"));
+      renderSettings();
     });
-    zeroButton.addEventListener("click", () => {
-      if (!tracking || emergencyStop) return;
-      release();
-      ready = true;
-      haptics.setSuspended(false);
-      updateRecordingButtons();
-      if (!recordMode) engageButton.disabled = false;
-      send("ORIGIN_RESET", { clutch: false });
-      status(
-        recordMode ? "Neutral pose set" : "Ready",
-        recordMode
-          ? "Press 3 · Start episode before controlling the robot."
-          : "Press and hold only while intentionally moving the robot."
-      );
-    });
-    gripperButton.addEventListener("click", () => {
-      gripper = gripper > 0.5 ? 0.0 : 1.0;
-      gripperButton.textContent = gripper > 0.5 ? "Gripper: Closed" : "Gripper: Open";
-      send("GRIPPER_CHANGED");
-    });
-    estopButton.addEventListener("click", () => {
-      emergencyStop = true;
-      ready = false;
-      release("EMERGENCY_STOP");
-      engageButton.disabled = true;
-      updateRecordingButtons();
-      estopButton.disabled = true;
-      status("Emergency stop", "Restart the session on the PC before resuming.");
-    });
-    endSessionButton.addEventListener("click", () => {
-      release("SESSION_STOPPED");
-      ready = false;
-      if (!sendStopSession()) return;
-      engageButton.disabled = true;
-      endSessionButton.disabled = true;
-      updateRecordingButtons();
-      status(
-        "Ending session",
-        "Saving the dataset on the PC — keep this page open until it finishes.",
-      );
-    });
-    const hapticDebug = document.getElementById("haptic-debug");
 
     // A direct-from-tap vibration separates "the page never asked" from "the
     // device declined": if this does not buzz, no amount of feedback will.
-    document.getElementById("vibe-test").addEventListener("click", () => {
+    $("vibe-test").addEventListener("click", () => {
       const supported = typeof navigator.vibrate === "function";
       const accepted = supported ? navigator.vibrate(600) : false;
       hapticDebug.textContent =
         `TEST: api ${supported} | accepted ${accepted} | vis ${document.visibilityState}`;
       hapticDebug.classList.toggle("bad", !accepted);
+      if (!accepted) showToast(t("haptics_unavailable"));
     });
+
+    for (const option of document.querySelectorAll("[data-language]")) {
+      option.addEventListener("click", () => {
+        language = option.dataset.language;
+        try { localStorage.setItem(LANGUAGE_KEY, language); } catch (_) {}
+        applyLanguage();
+      });
+    }
+
+    // Two taps so a stray touch cannot end the session.
+    function armedEndButton(button, onConfirm) {
+      let timer = null;
+      button.addEventListener("click", () => {
+        if (button.classList.contains("armed")) {
+          clearTimeout(timer);
+          button.classList.remove("armed");
+          onConfirm();
+          return;
+        }
+        button.classList.add("armed");
+        button.textContent = t("end_session_confirm");
+        timer = setTimeout(() => { button.classList.remove("armed"); render(); }, 3000);
+      });
+    }
+    function endSession() {
+      release("SESSION_STOPPED");
+      if (!sendStopSession()) return;
+      sessionEnding = true;
+      render();
+    }
+    armedEndButton(endSessionButton, endSession);
+    armedEndButton(reviewEndButton, endSession);
+
+    // Discard needs a deliberate long press.
+    let discardTimer = null;
+    episodeDiscardButton.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      if (episodeDiscardButton.disabled) return;
+      episodeDiscardButton.classList.add("holding");
+      discardTimer = setTimeout(() => {
+        episodeDiscardButton.classList.remove("holding");
+        discardTimer = null;
+        cue("warning");
+        sendRecording("DISCARD_EPISODE");
+      }, 800);
+    });
+    ["pointerup", "pointercancel", "pointerleave"].forEach((name) =>
+      episodeDiscardButton.addEventListener(name, () => {
+        if (discardTimer !== null) clearTimeout(discardTimer);
+        discardTimer = null;
+        episodeDiscardButton.classList.remove("holding");
+      }));
+    episodeSaveButton.addEventListener("click", () => sendRecording("SAVE_EPISODE"));
+    episodeRetryButton.addEventListener("click", () => sendRecording("RETRY_EPISODE"));
+
+    episodeButton.addEventListener("click", () => {
+      if (recordingState === "READY") sendRecording("START_EPISODE");
+      else if (episodeActive()) sendRecording(recordingFrames < 1 ? "DISCARD_EPISODE" : "FINISH_EPISODE");
+    });
+
+    cameraChange.addEventListener("click", () => { cameraPanel.hidden = !cameraPanel.hidden; });
+    cameraCount.addEventListener("change", () => {
+      cameraAdjust.disabled = Number(cameraCount.value) === 0;
+      if (Number(cameraCount.value) === 0) cameraAdjust.checked = false;
+      renderSetup();
+    });
+    cameraAdjust.addEventListener("change", renderSetup);
+
+    primaryButton.addEventListener("click", () => {
+      if (cameraState === "COMPLETE") startAR();
+      else if (cameraState !== "CONFIGURING") submitCameraConfiguration();
+    });
+
+    let toastTimer = null;
+    function showToast(text) {
+      toast.textContent = text;
+      toast.hidden = false;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { toast.hidden = true; }, 3500);
+    }
+
+    // ---- Rendering ------------------------------------------------------
+    function setStep(id, state, detail) {
+      const step = $(id);
+      step.classList.toggle("done", state === "done");
+      step.classList.toggle("bad", state === "bad");
+      step.classList.toggle("busy", state === "busy");
+      const mark = step.querySelector(".mark");
+      mark.textContent = state === "done" ? "✓" : state === "bad" ? "!" : mark.dataset.number;
+      if (detail !== undefined) {
+        const small = step.querySelector("small");
+        if (small) small.textContent = detail;
+      }
+    }
+
+    function renderSetup() {
+      $("task-name").textContent = sessionInfo?.environment_name || "Telephone";
+      const parts = [];
+      if (sessionInfo?.robot_name) parts.push(sessionInfo.robot_name);
+      parts.push(recordMode ? t("mode_record", sessionInfo?.target_episodes ?? "?") : t("mode_teleop"));
+      $("task-sub").textContent = parts.join(" · ");
+
+      setStep("step-pc", connected ? "done" : connectionLost ? "bad" : "",
+        connected ? t("pc_connected") : connectionLost ? t("pc_lost") : t("pc_connecting"));
+
+      const count = cameraIds === null ? Number(cameraCount.value) : cameraIds.length;
+      $("camera-summary").textContent = t("cameras_n", count);
+      let cameraDetail;
+      if (cameraState === "COMPLETE") cameraDetail = t("camera_ready");
+      else if (cameraState === "CONFIGURING") cameraDetail = t("camera_configuring");
+      else cameraDetail = count > 0 && cameraAdjust.checked ? t("camera_adjust_on_pc") : t("camera_default_pose");
+      setStep("step-camera", cameraState === "COMPLETE" ? "done" : cameraState === "CONFIGURING" ? "busy" : "",
+        cameraDetail);
+      const cameraEditable = connected && !["COMPLETE", "CONFIGURING"].includes(cameraState);
+      cameraChange.hidden = !cameraEditable;
+      if (!cameraEditable) cameraPanel.hidden = true;
+
+      if (!connected) {
+        primaryButton.textContent = connectionLost ? t("pc_lost") : t("connecting_button");
+        primaryButton.disabled = true;
+      } else if (cameraState === "CONFIGURING") {
+        primaryButton.textContent = t("configuring_button");
+        primaryButton.disabled = true;
+      } else if (cameraState === "COMPLETE") {
+        primaryButton.textContent = xrSession ? t("restart_ar") : t("start_ar");
+        primaryButton.disabled = emergencyStop || sessionEnding;
+      } else {
+        primaryButton.textContent = t("start");
+        primaryButton.disabled = emergencyStop || sessionEnding;
+      }
+    }
+
+    function formatTime(frames) {
+      const seconds = Math.floor(frames / 30);
+      return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    }
+
+    function renderEpisodeButton() {
+      const show = recordMode && xrActive;
+      episodeButton.hidden = !show;
+      connection.hidden = show;
+      if (!show) return;
+      const number = (recording.completed_episodes ?? 0) + 1;
+      episodeButton.classList.remove("start", "live");
+      episodeButton.disabled = true;
+      if (recordingPending !== null) {
+        episodeButton.textContent = t("episode_wait");
+      } else if (recordingState === "READY") {
+        episodeButton.textContent = t("episode_start", number);
+        episodeButton.classList.add("start");
+        episodeButton.disabled = !tracking || !connected || emergencyStop;
+      } else if (episodeActive()) {
+        episodeButton.textContent = recordingFrames < 1
+          ? t("episode_cancel", number) : t("episode_live", number, formatTime(recordingFrames));
+        episodeButton.classList.add("live");
+        episodeButton.disabled = !connected;
+      } else {
+        episodeButton.textContent = t("episode_count",
+          Math.min(number, recording.target_episodes || number), recording.target_episodes || "?");
+      }
+    }
+
+    function renderControl() {
+      const canMove = canEngage();
+      engageButton.disabled = !canMove;
+      gripperButton.disabled = !connected || !xrActive || emergencyStop || sessionEnding;
+      gripperButton.innerHTML = "";
+      gripperButton.append(gripper > 0.5 ? t("grip_closed") : t("grip_open"));
+      const tapHint = document.createElement("small");
+      tapHint.textContent = gripper > 0.5 ? t("grip_tap_open") : t("grip_tap_close");
+      gripperButton.append(tapHint);
+      $("engage-label").textContent = t("clutch");
+      $("engage-sub").textContent = clutch ? t("clutch_sub_active") : t("clutch_sub_idle");
+
+      let title; let sub;
+      // The banner above already says what to do; keep the middle short.
+      if (emergencyStop) { title = t("estop_title"); sub = ""; }
+      else if (!connected) { title = t("disconnected_title"); sub = ""; }
+      else if (!tracking) { title = t("no_tracking"); sub = t("no_tracking_sub"); }
+      else if (recordMode && !episodeActive()) { title = t("waiting_episode"); sub = t("waiting_episode_sub"); }
+      else if (clutch) { title = t("moving"); sub = t("moving_sub"); }
+      else { title = t("holding"); sub = t("holding_sub"); }
+      $("state-title").textContent = title;
+      $("state-sub").textContent = sub;
+
+      const hintKey = teleopHintKey();
+      const hint = hintKey ? t("hints")[hintKey] : null;
+      teleopHint.hidden = !hint;
+      if (hint) {
+        teleopHint.classList.toggle("info", hint[0] === "info");
+        teleopHint.textContent = hint[1];
+      }
+      engageButton.classList.toggle("warning", Boolean(hint && hint[0] === "warn"));
+      renderEpisodeButton();
+    }
+
+    function renderReview() {
+      const number = (recording.completed_episodes ?? 0) + 1;
+      const show = recordMode && xrActive && !settingsOpen
+        && ["REVIEW", "FAILED", "COMPLETE"].includes(recordingState);
+      reviewSheet.hidden = !show;
+      if (!show) return;
+      const waiting = recordingPending !== null || !connected;
+      episodeSaveButton.hidden = recordingState !== "REVIEW";
+      episodeRetryButton.hidden = recordingState !== "REVIEW";
+      episodeDiscardButton.hidden = !["REVIEW", "FAILED"].includes(recordingState);
+      reviewEndButton.hidden = recordingState !== "COMPLETE";
+      for (const button of [episodeSaveButton, episodeRetryButton, episodeDiscardButton]) button.disabled = waiting;
+      reviewEndButton.disabled = !connected || sessionEnding;
+      if (!reviewEndButton.classList.contains("armed")) {
+        reviewEndButton.textContent = sessionEnding ? t("ending") : t("end_session");
+      }
+      if (recordingState === "REVIEW") {
+        $("review-title").textContent = t("review_title", number, (recordingFrames / 30).toFixed(1));
+        $("review-detail").textContent = recording.success ? t("review_success") : t("review_no_success");
+      } else if (recordingState === "FAILED") {
+        $("review-title").textContent = t("failed_title", number);
+        $("review-detail").textContent = recording.error || "";
+      } else {
+        $("review-title").textContent = t("complete_title", recording.target_episodes);
+        $("review-detail").textContent = t("complete_detail");
+      }
+    }
+
+    function render() {
+      document.documentElement.lang = language;
+      connection.classList.toggle("connected", connected);
+      connectionText.textContent = connected ? t("connected_chip") : t("disconnected_chip");
+      estopButton.disabled = !connected || emergencyStop;
+      main.classList.toggle("disconnected", connectionLost && !sessionEnding);
+      main.classList.toggle("estopped", emergencyStop);
+      let bannerText = "";
+      let bannerClass = "";
+      if (emergencyStop) { bannerText = t("estop_banner"); bannerClass = "red"; }
+      else if (sessionEnding) { bannerText = t("ending"); bannerClass = "grey"; }
+      else if (connectionLost) { bannerText = t("disconnected_banner"); bannerClass = "grey"; }
+      banner.hidden = !bannerText;
+      banner.textContent = bannerText;
+      banner.className = `banner ${bannerClass}`;
+      setupScreen.hidden = xrActive;
+      controlScreen.hidden = !xrActive;
+      renderSetup();
+      renderControl();
+      renderReview();
+      renderSettings();
+    }
+
+    function applyLanguage() {
+      for (const element of document.querySelectorAll("[data-i18n]")) {
+        element.textContent = t(element.dataset.i18n);
+      }
+      settingsButton.setAttribute("aria-label", t("settings"));
+      render();
+    }
+
     setInterval(() => {
       const h = haptics;
       const age = h.lastFeedbackAt ? Math.round(performance.now() - h.lastFeedbackAt) : -1;
@@ -665,6 +1322,7 @@
         `susp ${h.suspended}`,
         `vibe ${accepted}`,
         `vis ${document.visibilityState}`,
+        `safety ${teleopSafetyState || "-"}/${teleopReason || "-"}`,
       ];
       if (h.lastError) parts.push(h.lastError);
       hapticDebug.textContent = parts.join(" | ");
@@ -673,35 +1331,12 @@
       hapticDebug.classList.toggle("bad", unhealthy);
     }, 250);
 
-    hapticsButton.addEventListener("click", () => {
-      haptics.setEnabled(!haptics.enabled);
-      hapticsButton.textContent = `Haptics: ${haptics.enabled ? "On" : "Off"}`;
-      if (haptics.enabled && !haptics.supported) {
-        status("Haptics unavailable", "This browser does not expose the Vibration API.");
-      }
-    });
-    episodeStartButton.addEventListener("click", () => sendRecording("START_EPISODE"));
-    episodeFinishButton.addEventListener("click", () => sendRecording("FINISH_EPISODE"));
-    episodeSaveButton.addEventListener("click", () => sendRecording("SAVE_EPISODE"));
-    episodeRetryButton.addEventListener("click", () => sendRecording("RETRY_EPISODE"));
-    episodeDiscardButton.addEventListener("click", () => sendRecording("DISCARD_EPISODE"));
-    engageButton.addEventListener("pointerdown", (event) => {
-      event.preventDefault();
-      if (!ready || !tracking || emergencyStop) return;
-      clutch = true;
-      engageButton.classList.add("active");
-      send("CLUTCH_PRESSED");
-    });
-    ["pointerup", "pointercancel", "pointerleave"].forEach((name) =>
-      engageButton.addEventListener(name, (event) => { event.preventDefault(); release(); }));
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
         haptics.setSuspended(true);
         tracking = false;
-        ready = false;
         release("APP_BACKGROUND");
-        engageButton.disabled = true;
-        updateRecordingButtons();
+        render();
       }
     });
     window.addEventListener("pagehide", () => {
@@ -709,8 +1344,10 @@
       tracking = false;
       release("APP_BACKGROUND");
     });
-    updateRecordingButtons();
-    connect().catch(() => setConnected(false));
+
+    for (const step of document.querySelectorAll(".checklist .mark")) step.dataset.number = step.textContent;
+    applyLanguage();
+    connect().catch(() => { connectionLost = true; render(); });
   </script>
 </body>
 </html>

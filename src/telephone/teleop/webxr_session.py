@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from threading import Event, RLock, Thread, current_thread
 from typing import Any
@@ -15,6 +15,7 @@ from telephone.protocol.camera import CameraConfigurationRequest
 from telephone.teleop.action_adapter import PhoneActionAdapter, PhoneActionConfig
 from telephone.teleop.camera_setup import CameraPreview, CameraSetupController
 from telephone.teleop.force_plot import ForcePlot, ForcePlotConfig
+from telephone.teleop.operator_settings import OperatorSettings, settings_status_payload
 from telephone.teleop.runner import TeleopRunner, TeleopRunnerConfig
 from telephone.transports.webxr import WebXRSessionConfig, WebXRTeleopSession
 
@@ -66,11 +67,15 @@ class WebXRTeleopRuntime:
             CameraPreview
         ),
         config: WebXRTeleopRuntimeConfig | None = None,
+        operator_settings: OperatorSettings | None = None,
+        session_info: Mapping[str, Any] | None = None,
     ) -> None:
         if recorder is not None and recorder_factory is not None:
             raise ValueError("Provide recorder or recorder_factory, not both.")
         self.config = WebXRTeleopRuntimeConfig() if config is None else config
         self.environment = environment
+        self.operator_settings = operator_settings
+        self._session_info = None if session_info is None else dict(session_info)
         self.haptics_enabled = bool(haptics_enabled)
         self._recorder = recorder
         self._recorder_factory = recorder_factory
@@ -109,12 +114,27 @@ class WebXRTeleopRuntime:
             haptics_enabled=self.haptics_enabled,
             haptic_mapper=HapticMapper(self.config.haptic),
             recorder=recorder,
+            operator_settings=self.operator_settings,
         )
+
+    def _announce_session(self) -> None:
+        """Give the phone its start-screen labels and the settings it may change."""
+        if self._session_info is not None:
+            self.session.send_session_info(self._session_info)
+        if self.operator_settings is not None:
+            self.session.send_settings_status(
+                settings_status_payload(self.operator_settings, locked=False)
+            )
 
     def start(self) -> None:
         if not self._require_camera_configuration:
             assert self.runner is not None
             self.runner.start()
+            self._announce_session()
+            # Nothing to configure: let the phone's Start button go straight to AR.
+            self.session.send_camera_setup_status(
+                "COMPLETE", camera_ids=tuple(self.environment.camera_ids())
+            )
             return
         with self._lock:
             if self._lifecycle_thread is not None:
@@ -122,6 +142,7 @@ class WebXRTeleopRuntime:
             self._stop_event.clear()
             self._bootstrap_error = None
             self.session.start()
+            self._announce_session()
             self.session.send_camera_setup_status("WAITING")
             thread = Thread(
                 target=self._bootstrap_after_camera_configuration,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from typing import Protocol
 
 import numpy as np
@@ -72,6 +72,13 @@ class PhoneActionConfig:
         """Return a copy with operator settings applied and validated."""
         return replace(self, **dict(overrides))
 
+    def as_metadata(self) -> dict[str, object]:
+        """Every mapping setting, JSON-ready, for episode metadata."""
+        return {
+            item.name: (value.tolist() if hasattr(value := getattr(self, item.name), "tolist") else value)
+            for item in fields(self)
+        }
+
     def __post_init__(self) -> None:
         rotation = np.asarray(self.phone_to_robot_rotation, dtype=np.float64).copy()
         if rotation.shape != (3, 3) or not np.all(np.isfinite(rotation)):
@@ -122,6 +129,14 @@ class PhoneActionAdapter:
         self._goal_position: np.ndarray | None = None
         self._goal_rotation: np.ndarray | None = None
         self._last_pose_seq: int | None = None
+        self._build_shaping()
+        self.setpoint_limited = False
+        self._last_clutch = False
+        self._require_clutch_release = False
+        self._emergency_stop_latched = False
+        self.last_decision: SafetyDecision | None = None
+
+    def _build_shaping(self) -> None:
         config = self.config
         self._position_filter = OneEuroFilter(
             min_cutoff_hz=config.position_min_cutoff_hz,
@@ -141,11 +156,19 @@ class PhoneActionAdapter:
             max_angular_speed_rad_s=config.max_angular_speed_rad_s,
             max_angular_acceleration_rad_s2=config.max_angular_acceleration_rad_s2,
         )
-        self.setpoint_limited = False
-        self._last_clutch = False
-        self._require_clutch_release = False
-        self._emergency_stop_latched = False
-        self.last_decision: SafetyDecision | None = None
+
+    def reconfigure(self, config: PhoneActionConfig) -> None:
+        """Switch to new operator settings between clutch presses.
+
+        The clutch reference and the motion filters belong to the old scaling,
+        so they are rebuilt; the next clutch press captures a fresh reference.
+        Changing settings mid-motion would make the arm jump, so it is refused.
+        """
+        if self.state is SafetyState.CONTROLLING:
+            raise RuntimeError("Release the clutch before changing motion settings.")
+        self.config = config
+        self._build_shaping()
+        self._invalidate_reference()
 
     def reset(self, environment: ActionEnvironment, *, preserve_emergency_stop: bool = True) -> None:
         emergency_stop = self._emergency_stop_latched if preserve_emergency_stop else False

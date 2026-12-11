@@ -58,7 +58,30 @@ Galaxy WebXR recording test:
 telephone webxr --record
 ```
 
-The phone's `End session & save` button and Ctrl+C both finalize the dataset. Only episodes that
+The phone page has three screens:
+
+- **Start screen.** It shows a three-step checklist: PC connection, cameras and AR. It has one
+  button. The first tap sends the camera choice (change it with `Change`) to the PC. Once the
+  cameras are ready, the button starts AR. There is no neutral-pose step: every clutch press
+  takes the phone's pose at that moment as the reference.
+- **Control screen.** It has three controls:
+  - the clutch, a large circle centred about a third of the way up the screen;
+  - the gripper toggle just above it;
+  - `STOP`, which stays in the same corner of every screen.
+
+  In Record mode, one button at the top starts an episode and finishes it, or cancels it while
+  it is still empty. After the episode a review sheet offers Save, Retry and a long-press Discard.
+- **Settings screen (⚙).** Opening it releases the clutch. It holds everything not needed while
+  moving the robot:
+  - the robot's motion sensitivity (see below);
+  - haptics on or off, and a vibration test;
+  - the language, Korean or English;
+  - diagnostics;
+  - the two-tap `End session & save…`.
+
+  Haptics and language are saved in this phone's browser storage for the PC's address.
+
+The phone's `End session & save…` (tap twice) and Ctrl+C both finalize the dataset. Only episodes that
 already completed `Save episode` are kept; an active or review-only episode is aborted. Telephone
 prints `Dataset finalized.` only after LeRobot finalization succeeds. A writer/finalization failure
 is propagated as a CLI error instead of being reported as success.
@@ -107,6 +130,35 @@ one run:
 ```bash
 telephone webxr --controller cartesian_impedance --motion translation_scale=0.5 --motion filter_enabled=false
 ```
+
+Each robot also has its own profile in `robot_profiles.json`, next to the config file. The phone's
+settings screen edits it, and so does the dashboard's "Robot profiles" section. The phone can
+change four values, each within a fixed range:
+
+| Setting | Phone range |
+|---|---|
+| `translation_scale` | 0.25–2.0 |
+| `rotation_scale` | 0.25–2.0 |
+| `max_linear_speed_m_s` | 0.05–0.5 m/s |
+| `position_min_cutoff_hz` | 0.3–3.0 Hz (shake filter: light 2.0 / normal 1.0 / strong 0.5) |
+
+Changing the speed limit also scales `max_linear_acceleration_m_s2` by the same ratio.
+
+When the same setting is given in several places, the later one wins:
+
+1. code defaults
+2. `teleop.motion` (shared by every robot)
+3. the robot's profile
+4. this run's `--motion`
+
+The phone cannot change a setting that `--motion` fixed for the run, and `--motion` is never
+written to the config file.
+
+A phone change applies at the next clutch press. It is refused while an episode is in progress,
+so each episode's `adapter` metadata records the values it was recorded with. The phone and the
+PC exchange these changes as `webxr_settings` and `teleop_settings` WebXR-internal messages; the
+frozen contracts are unchanged. The native app does not have a settings screen yet. It does,
+however, run with the robot's saved profile.
 
 Motion settings: `translation_scale`, `rotation_scale`, `max_translation_m`, `max_rotation_rad`,
 `max_linear_speed_m_s`, `max_linear_acceleration_m_s2`, `max_angular_speed_rad_s`,

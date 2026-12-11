@@ -59,7 +59,7 @@ def test_webxr_qr_token_snapshot_normalization_feedback_and_disconnect() -> None
             assert denied.status == 403
             allowed = await client.get(f"{base}/?token=test-access-token")
             assert allowed.status == 200
-            assert "Telephone · Lift Cube" in await allowed.text()
+            assert 'id="engage"' in await allowed.text()
 
             websocket = await client.ws_connect(f"{base}/ws?token=test-access-token")
             _wait_until(lambda: session.latest_command() is not None)
@@ -162,19 +162,17 @@ def test_webxr_recording_commands_are_ordered_deduplicated_and_mode_gated() -> N
     assert teleop.drain_recording_commands() == ()
 
 
-def test_webxr_record_ui_requires_neutral_pose_before_start_episode() -> None:
+def test_webxr_record_ui_gates_the_clutch_on_an_active_episode() -> None:
     page = read_text("telephone.transports.static", "webxr.html")
 
-    assert page.index("1 · Start AR") < page.index("2 · Set neutral pose")
-    assert page.index("2 · Set neutral pose") < page.index("3 · Start episode")
-    assert page.index("3 · Start episode") < page.index("4 · Hold to control")
-    assert (
-        'episodeStartButton.disabled = waiting || !ready || !tracking || recordingState !== "READY";'
-        in page
-    )
-    assert "Press 3 · Start episode before controlling the robot." in page
-    assert 'episodeStartButton.hidden = recordingState !== "READY";' in page
-    assert 'episodeFinishButton.hidden = !active;' in page
+    # One episode button: start when READY, finish (or cancel if empty) while active.
+    assert 'if (recordingState === "READY") sendRecording("START_EPISODE");' in page
+    assert 'sendRecording(recordingFrames < 1 ? "DISCARD_EPISODE" : "FINISH_EPISODE")' in page
+    # In Record mode the clutch only works during an episode with no command in flight.
+    assert "return episodeActive() && recordingPending === null;" in page
+    # Save / retry / discard appear only on the review sheet.
+    assert '["REVIEW", "FAILED", "COMPLETE"].includes(recordingState)' in page
+    assert 'episodeSaveButton.hidden = recordingState !== "REVIEW";' in page
     assert 'main.classList.add("xr-active");' in page
 
 

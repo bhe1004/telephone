@@ -220,6 +220,7 @@ def _run_webxr(
 ) -> int:
     from telephone.cli.qr import print_terminal_qr
     from telephone.protocol.constants import PROTOCOL_VERSION, SESSION_CONFIG_VERSION
+    from telephone.teleop.operator_settings import OperatorSettings
     from telephone.teleop.runner import TeleopRunnerConfig
     from telephone.teleop.webxr_session import WebXRTeleopRuntime, WebXRTeleopRuntimeConfig
     from telephone.transports.cloudflare import CloudflareTunnel
@@ -234,9 +235,17 @@ def _run_webxr(
         from telephone.datasets.factory import create_session_recorder
 
         del credential
-        action_config = WebXRTeleopRuntimeConfig().action.with_overrides(
-            config_runtime.teleop_motion
+        labels = {item.id: item.label for item in coordinator.catalog.robots}
+        environment_labels = {item.id: item.label for item in coordinator.catalog.environments}
+        operator_settings = OperatorSettings(
+            robot_id=config.robot,
+            robot_name=labels.get(config.robot),
+            store=coordinator.robot_profiles,
+            shared=config_runtime.teleop_motion,
+            run=config_runtime.teleop_motion_run,
+            base=WebXRTeleopRuntimeConfig().action,
         )
+        action_config = operator_settings.config
         recording_enabled = config.mode.value == "record"
 
         def recorder_factory():
@@ -245,7 +254,8 @@ def _run_webxr(
                 session_config=config,
                 dataset_root=config_runtime.dataset_root_for(config.dataset_profile),
                 transport="webxr",
-                action_config=action_config,
+                # The phone may have changed settings since this factory was built.
+                action_config=operator_settings.config,
             )
 
         runtime_config = WebXRTeleopRuntimeConfig(
@@ -269,6 +279,15 @@ def _run_webxr(
             force_plot_enabled=force_plot,
             gui_on_main_thread=True,
             config=runtime_config,
+            operator_settings=operator_settings,
+            session_info={
+                "environment": config.environment,
+                "environment_name": environment_labels.get(config.environment, config.environment),
+                "robot": config.robot,
+                "robot_name": labels.get(config.robot, config.robot),
+                "mode": config.mode.value,
+                "target_episodes": config.episodes,
+            },
         )
         runtime_holder["active"] = runtime
         return runtime
@@ -426,8 +445,12 @@ def _with_teleop_overrides(
     controller: str | None,
     motion: list[str],
 ) -> RuntimeConfig:
-    """Layer per-run CLI settings over the saved configuration."""
-    overrides: dict[str, float | bool] = dict(config.teleop_motion)
+    """Layer per-run CLI settings over the saved configuration.
+
+    ``--motion`` goes to its own layer so it beats the robot profile and is
+    never saved back by the dashboard.
+    """
+    overrides: dict[str, float | bool] = dict(config.teleop_motion_run)
     for item in motion:
         name, separator, value = item.partition("=")
         name = name.strip()
@@ -442,7 +465,7 @@ def _with_teleop_overrides(
     return dataclasses.replace(
         config,
         teleop_controller=config.teleop_controller if controller is None else controller,
-        teleop_motion=validate_teleop_motion(overrides, field_name="--motion"),
+        teleop_motion_run=validate_teleop_motion(overrides, field_name="--motion"),
     )
 
 

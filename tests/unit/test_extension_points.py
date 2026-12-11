@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from argparse import Namespace
+from dataclasses import replace
 from importlib.metadata import EntryPoint
 from pathlib import Path
 
@@ -278,11 +279,16 @@ def test_cli_overrides_layer_over_saved_settings(tmp_path: Path) -> None:
     merged = _with_teleop_overrides(base, controller=args.controller, motion=args.motion)
 
     assert merged.teleop_controller == "cartesian_impedance"
-    assert dict(merged.teleop_motion) == {
+    # --motion is its own layer: it is not mixed into the saved settings...
+    assert dict(merged.teleop_motion) == {"rotation_scale": 0.8}
+    assert dict(merged.teleop_motion_run) == {
         "limit_setpoint_motion": False,
-        "rotation_scale": 0.8,
         "translation_scale": 0.5,
     }
+    # ...so saving the dashboard does not write it to the config file...
+    assert "translation_scale" not in config_payload(merged)["teleop"]["motion"]
+    # ...and it does not make the dashboard ask for a restart.
+    assert replace(merged, teleop_controller=base.teleop_controller) == base
     assert set(CONTROLLER_IDS) == {"ik_pd", "cartesian_impedance"}
 
 

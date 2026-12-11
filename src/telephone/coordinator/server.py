@@ -25,6 +25,11 @@ from telephone.errors import LifecycleError
 from telephone.protocol.constants import HAPTIC_MODES
 from telephone.protocol.messages import ControlEvent, SessionStarted
 from telephone.protocol.pairing import PairingCredential, PairingOffer
+from telephone.teleop.operator_settings import (
+    PHONE_MOTION_LIMITS,
+    RobotProfileStore,
+    resolve_action_config,
+)
 from telephone.teleop.runner import TeleopRunnerConfig
 from telephone.teleop.session import UdpTeleopRuntime, UdpTeleopRuntimeConfig
 from telephone.transports.network import select_advertised_host
@@ -51,6 +56,8 @@ class Coordinator:
     ):
         self.config = config
         self.sessions = SessionManager()
+        # Per-robot motion settings, shared by the phone, the dashboard and every session.
+        self.robot_profiles = RobotProfileStore.in_directory(config.paths.config_dir)
         transports = ("udp",) if catalog_transports is None else catalog_transports
         self.catalog = build_runtime_catalog(
             dataset_profiles=config.dataset_profile_ids,
@@ -60,8 +67,11 @@ class Coordinator:
         def create_udp_session_runtime(*, environment, session_id, credential, config):
             from telephone.datasets.factory import create_session_recorder
 
-            action_config = UdpTeleopRuntimeConfig().action.with_overrides(
-                self.config.teleop_motion
+            action_config = resolve_action_config(
+                base=UdpTeleopRuntimeConfig().action,
+                shared=self.config.teleop_motion,
+                profile=self.robot_profiles.motion(config.robot),
+                run=self.config.teleop_motion_run,
             )
             recorder = create_session_recorder(
                 environment=environment,
@@ -164,18 +174,38 @@ class Coordinator:
             ),
         }
 
+    def _robot_profile_settings(self) -> dict[str, Any]:
+        return {
+            "robot_profiles": self.robot_profiles.profiles(),
+            "robot_profile_robots": [
+                {"id": item.id, "label": item.label} for item in self.catalog.robots
+            ],
+            "phone_motion_limits": {name: list(bounds) for name, bounds in PHONE_MOTION_LIMITS.items()},
+        }
+
     def _dashboard_settings(self) -> dict[str, Any]:
         with self._lock:
             settings = dashboard_settings(self._saved_config)
             restart_required = self._saved_config != self.config
-        return {**settings, "restart_required": restart_required}
+        return {**settings, **self._robot_profile_settings(), "restart_required": restart_required}
 
     def _save_dashboard_settings(self, payload: object) -> dict[str, Any]:
         with self._lock:
+            profiles = None
+            if isinstance(payload, dict) and "robot_profiles" in payload:
+                payload = dict(payload)
+                profiles = payload.pop("robot_profiles")
             updated = apply_dashboard_settings(self._saved_config, payload)
+            if profiles is not None:
+                # Profiles apply to the next session without a restart.
+                self.robot_profiles.replace_all(profiles)
             save_config(updated)
             self._saved_config = updated
-        return {**dashboard_settings(updated), "restart_required": updated != self.config}
+        return {
+            **dashboard_settings(updated),
+            **self._robot_profile_settings(),
+            "restart_required": updated != self.config,
+        }
 
     def start(self) -> None:
         with self._lock:

@@ -45,6 +45,15 @@ class WebXRSessionConfig:
 
 
 @dataclass(frozen=True)
+class SettingsRequest:
+    """A phone request to change or reset this robot's motion settings."""
+
+    seq: int
+    motion: dict[str, float]
+    reset: bool = False
+
+
+@dataclass(frozen=True)
 class WebXRSessionMetrics:
     connected: bool
     messages_received: int
@@ -103,6 +112,9 @@ class WebXRTeleopSession:
         self._camera_configurations: deque[CameraConfigurationRequest] = deque()
         self._latest_camera_setup_status: dict[str, Any] | None = None
         self._latest_teleop_status: dict[str, Any] | None = None
+        self._settings_requests: deque[SettingsRequest] = deque()
+        self._latest_settings_status: dict[str, Any] | None = None
+        self._session_info: dict[str, Any] | None = None
 
     @property
     def running(self) -> bool:
@@ -173,6 +185,8 @@ class WebXRTeleopSession:
             self._latest_recording_status = None
             self._camera_configurations.clear()
             self._latest_camera_setup_status = None
+            self._settings_requests.clear()
+            self._latest_settings_status = None
 
     def latest_command(self) -> TeleopSnapshot | None:
         return self._latest.snapshot().value
@@ -221,6 +235,30 @@ class WebXRTeleopSession:
             loop = self._loop
         if loop is not None and loop.is_running():
             asyncio.run_coroutine_threadsafe(self._send_feedback(dict(payload)), loop)
+
+    def send_settings_status(self, payload: dict[str, Any]) -> None:
+        """Send the phone its settings screen; a reconnecting phone gets it again."""
+        with self._lock:
+            # A replay must not re-acknowledge an old request or repeat its error.
+            self._latest_settings_status = {**payload, "ack_seq": None, "error": None}
+            loop = self._loop
+        if loop is not None and loop.is_running():
+            asyncio.run_coroutine_threadsafe(self._send_feedback(dict(payload)), loop)
+
+    def send_session_info(self, payload: dict[str, Any]) -> None:
+        """What the phone's start screen names: task, robot and mode."""
+        message = {**payload, "type": "session_info"}
+        with self._lock:
+            self._session_info = message
+            loop = self._loop
+        if loop is not None and loop.is_running():
+            asyncio.run_coroutine_threadsafe(self._send_feedback(dict(message)), loop)
+
+    def drain_settings_requests(self) -> tuple[SettingsRequest, ...]:
+        with self._lock:
+            requests = tuple(self._settings_requests)
+            self._settings_requests.clear()
+        return requests
 
     def drain_recording_commands(self) -> tuple[RecordingCommandRequest, ...]:
         with self._lock:
@@ -308,6 +346,16 @@ class WebXRTeleopSession:
                 with self._lock:
                     self._camera_configurations.append(configuration)
             return
+        if isinstance(payload, dict) and payload.get("type") == "webxr_settings":
+            try:
+                request = self._parse_settings_request(payload)
+            except (ProtocolError, ValueError, TypeError):
+                with self._lock:
+                    self._malformed_messages += 1
+            else:
+                with self._lock:
+                    self._settings_requests.append(request)
+            return
         if isinstance(payload, dict) and payload.get("type") == "webxr_stop_session":
             try:
                 self._ingest_stop_session(payload)
@@ -362,6 +410,34 @@ class WebXRTeleopSession:
                     duplicate=duplicate,
                 )
             )
+
+    @staticmethod
+    def _parse_settings_request(payload: dict[str, Any]) -> SettingsRequest:
+        """Check the message's shape; the values themselves are judged by the PC's limits."""
+        allowed = {"type", "protocol_version", "settings_seq", "motion", "reset"}
+        if set(payload) - allowed:
+            raise ProtocolError("WebXR settings message contains unknown fields.")
+        if payload.get("protocol_version") != 1:
+            raise ProtocolError("Unsupported WebXR settings protocol version.")
+        sequence = payload.get("settings_seq")
+        if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 0:
+            raise ProtocolError("settings_seq must be a non-negative integer.")
+        reset = payload.get("reset", False)
+        if not isinstance(reset, bool):
+            raise ProtocolError("reset must be a boolean.")
+        motion = payload.get("motion", {})
+        if not isinstance(motion, dict) or len(motion) > 16:
+            raise ProtocolError("motion must be an object of settings.")
+        values: dict[str, float] = {}
+        for name, value in motion.items():
+            if not isinstance(name, str) or isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ProtocolError("motion settings must map names to numbers.")
+            if not math.isfinite(value):
+                raise ProtocolError("motion settings must be finite.")
+            values[name] = float(value)
+        if reset == bool(values):
+            raise ProtocolError("Send either motion settings or reset, not both or neither.")
+        return SettingsRequest(seq=sequence, motion=values, reset=reset)
 
     def _ingest_stop_session(self, payload: dict[str, Any]) -> None:
         allowed = {"type", "protocol_version"}
@@ -589,7 +665,13 @@ class WebXRTeleopSession:
             recording_status = self._latest_recording_status
             camera_setup_status = self._latest_camera_setup_status
             teleop_status = self._latest_teleop_status
+            settings_status = self._latest_settings_status
+            session_info = self._session_info
         self._publish_session_started()
+        if session_info is not None:
+            await ws.send_json(session_info)
+        if settings_status is not None:
+            await ws.send_json(settings_status)
         if recording_status is not None:
             await ws.send_json(recording_status)
         if camera_setup_status is not None:

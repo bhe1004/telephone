@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import subprocess
-from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
@@ -47,16 +46,10 @@ def create_session_recorder(
     assert session_config.task is not None
     assert session_config.episodes is not None
     git_revision = _git_revision()
-    adapter_metadata = None
-    if action_config is not None:
-        # Every mapping setting, so an episode records exactly how the operator's
-        # motion was scaled, smoothed and speed-limited.
-        adapter_metadata = {
-            item.name: (
-                value.tolist() if hasattr(value := getattr(action_config, item.name), "tolist") else value
-            )
-            for item in fields(action_config)
-        }
+    # Every mapping setting, so an episode records exactly how the operator's
+    # motion was scaled, smoothed and speed-limited. The runner refreshes this
+    # when the operator changes settings between episodes.
+    adapter_metadata = None if action_config is None else action_config.as_metadata()
     writer = LeRobotDatasetWriter(
         root=dataset_root / session_config.dataset_name,
         dataset_name=session_config.dataset_name,

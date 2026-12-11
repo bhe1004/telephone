@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from queue import SimpleQueue
@@ -18,7 +19,7 @@ from telephone.datasets.commands import (
     RecordingCommandRequest,
     RecordingCommandResult,
 )
-from telephone.datasets.recorder import ActiveTimeRecorder
+from telephone.datasets.recorder import ActiveTimeRecorder, RecordingState
 from telephone.errors import RecordingError, TransportError
 from telephone.haptics.detector import RobotContactDetector
 from telephone.haptics.mapper import HapticCommand, HapticMapper
@@ -26,6 +27,11 @@ from telephone.haptics.state import ContactForces, RobotContactState
 from telephone.protocol.haptic import HapticState
 from telephone.protocol.snapshot import TrackingState
 from telephone.teleop.action_adapter import PhoneActionAdapter
+from telephone.teleop.operator_settings import (
+    OperatorSettings,
+    OperatorSettingsError,
+    settings_status_payload,
+)
 from telephone.teleop.safety import SafetyState
 from telephone.transports.base import TeleopSession
 
@@ -107,6 +113,7 @@ class TeleopRunner:
         contact_detector: RobotContactDetector | None = None,
         haptic_mapper: HapticMapper | None = None,
         recorder: ActiveTimeRecorder | None = None,
+        operator_settings: OperatorSettings | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.environment = environment
@@ -117,6 +124,7 @@ class TeleopRunner:
         self.contact_detector = RobotContactDetector() if contact_detector is None else contact_detector
         self.haptic_mapper = HapticMapper() if haptic_mapper is None else haptic_mapper
         self.recorder = recorder
+        self.operator_settings = operator_settings
         if self.recorder is not None and self.config.control_rate_hz != 30.0:
             raise ValueError("Record mode requires a 30 Hz runner.")
         self._clock = clock
@@ -145,6 +153,8 @@ class TeleopRunner:
         self._last_recording_status: tuple[Any, ...] | None = None
         self._recording_command_results: dict[tuple[str, int], tuple[bool, str | None]] = {}
         self._recording_consecutive_overruns = 0
+        self._settings_requests: deque[Any] = deque()
+        self._settings_locked: bool | None = None
 
     @property
     def running(self) -> bool:
@@ -157,6 +167,9 @@ class TeleopRunner:
                 return
             self.environment.prepare_for_thread_transfer()
             self.session.start()
+            if self.operator_settings is not None:
+                # The phone may have changed settings before this runner existed.
+                self._apply_action_config(self.operator_settings.config)
             self.adapter.reset(self.environment)
             self.contact_detector.reset()
             self.haptic_mapper.reset()
@@ -172,6 +185,8 @@ class TeleopRunner:
             self._last_recording_status = None
             self._recording_command_results.clear()
             self._recording_consecutive_overruns = 0
+            self._settings_requests.clear()
+            self._settings_locked = None
             self._stop_event.clear()
             self._worker_error = None
             self._exit_reason = None
@@ -294,6 +309,7 @@ class TeleopRunner:
                 self.session.raise_worker_error()
                 self._ingest_transport_recording_commands()
                 self._apply_recording_commands()
+                self._apply_settings_requests()
                 snapshot = self.session.latest_command()
                 action = self.adapter.action(
                     snapshot,
@@ -424,6 +440,64 @@ class TeleopRunner:
             return
         self._last_teleop_status = current
         send({"type": "teleop_status", "safety_state": current[0], "safety_reason": current[1]})
+
+    def _episode_in_progress(self) -> bool:
+        if self.recorder is None:
+            return False
+        state = self.recorder.metrics().state
+        return getattr(state, "value", state) in {
+            RecordingState.ARMED.value,
+            RecordingState.CAPTURING.value,
+            RecordingState.PAUSED.value,
+        }
+
+    def _apply_action_config(self, config: Any) -> None:
+        self.adapter.reconfigure(config)
+        if self.recorder is not None:
+            # Episodes copy this when they begin, so the next one records the new values.
+            self.recorder.session_metadata["adapter"] = config.as_metadata()
+
+    def _apply_settings_requests(self) -> None:
+        """Apply the phone's settings between clutch presses, never mid-episode."""
+        settings = self.operator_settings
+        if settings is None:
+            return
+        drain = getattr(self.session, "drain_settings_requests", None)
+        if drain is not None:
+            self._settings_requests.extend(drain())
+        locked = self._episode_in_progress()
+        if self._settings_requests and not locked and self.adapter.state is SafetyState.CONTROLLING:
+            return  # wait for the clutch release rather than jump mid-motion
+        while self._settings_requests:
+            request = self._settings_requests.popleft()
+            error: OperatorSettingsError | None = None
+            if locked:
+                error = OperatorSettingsError(
+                    "episode_active", "Settings can change after the episode ends."
+                )
+            else:
+                try:
+                    config = settings.reset() if request.reset else settings.apply_phone(request.motion)
+                except OperatorSettingsError as refused:
+                    error = refused
+                else:
+                    self._apply_action_config(config)
+            self._publish_settings_status(locked=locked, ack_seq=request.seq, error=error)
+        if locked != self._settings_locked:
+            self._publish_settings_status(locked=locked)
+
+    def _publish_settings_status(
+        self,
+        *,
+        locked: bool,
+        ack_seq: int | None = None,
+        error: OperatorSettingsError | None = None,
+    ) -> None:
+        self._settings_locked = locked
+        send = getattr(self.session, "send_settings_status", None)
+        if send is None or self.operator_settings is None:
+            return
+        send(settings_status_payload(self.operator_settings, locked=locked, ack_seq=ack_seq, error=error))
 
     def _ingest_transport_recording_commands(self) -> None:
         drain = getattr(self.session, "drain_recording_commands", None)

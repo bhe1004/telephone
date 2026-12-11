@@ -26,7 +26,7 @@ def test_webxr_haptic_resource_has_ttl_and_lifecycle_stops(tmp_path: Path, monke
     assert 'id="test-haptics"' not in html
     assert 'id="haptic-details"' not in html
     assert 'id="camera-count"' in html
-    assert 'id="camera-apply"' in html
+    assert 'id="camera-adjust"' in html
     assert 'id="connection"' in html
     assert "touch-action: pan-y" in html
     assert "touch-action: none; user-select: none" in html
